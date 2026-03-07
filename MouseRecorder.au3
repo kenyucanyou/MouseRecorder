@@ -1,8 +1,5 @@
-#以下的代码是用Autoit 编写的。
-#The following code is written in Autoit.
 #Region ;**** Directives created by AutoIt3Wrapper_GUI ****
-#AutoIt3Wrapper_Icon=ico_mouse_128_28636.ico
-#AutoIt3Wrapper_UseX64=y
+#AutoIt3Wrapper_Icon=..\Downloads\ico_mouse_128_28636.ico
 #EndRegion ;**** Directives created by AutoIt3Wrapper_GUI ****
 #include <GUIConstantsEx.au3>
 #include <WindowsConstants.au3>
@@ -126,12 +123,6 @@ Func SwitchLanguage()
     GUICtrlSetData($btnLang, GetLangText("BtnLang"))
     GUICtrlSetData($lblLoop, GetLangText("LblLoop"))
 
-    ; 更新右键菜单
-    GUICtrlSetData($mnuDelete, GetLangText("MenuDelete"))
-    GUICtrlSetData($mnuMoveUp, GetLangText("MenuMoveUp"))
-    GUICtrlSetData($mnuMoveDown, GetLangText("MenuMoveDown"))
-    GUICtrlSetData($mnuClearAll, GetLangText("MenuClearAll"))
-
     ; 更新ListView表头
     GUICtrlDelete($List)
     $List = GUICtrlCreateListView( _
@@ -148,6 +139,21 @@ Func SwitchLanguage()
     _GUICtrlListView_SetColumnWidth($List, 2, 90)
     _GUICtrlListView_SetColumnWidth($List, 3, 90)
     GUICtrlSetFont($List, 10, 400, 0, "Consolas")
+
+    ; ============= 新增：重新创建右键菜单 =============
+    $hListContextMenu = GUICtrlCreateContextMenu($List)
+    $mnuDelete = GUICtrlCreateMenuItem(GetLangText("MenuDelete"), $hListContextMenu)
+    $mnuMoveUp = GUICtrlCreateMenuItem(GetLangText("MenuMoveUp"), $hListContextMenu)
+    $mnuMoveDown = GUICtrlCreateMenuItem(GetLangText("MenuMoveDown"), $hListContextMenu)
+    GUICtrlCreateMenuItem("", $hListContextMenu)
+    $mnuClearAll = GUICtrlCreateMenuItem(GetLangText("MenuClearAll"), $hListContextMenu)
+
+    ; 设置右键菜单字体
+    GUICtrlSetFont($mnuDelete, 9, 400, 0, "微软雅黑")
+    GUICtrlSetFont($mnuMoveUp, 9, 400, 0, "微软雅黑")
+    GUICtrlSetFont($mnuMoveDown, 9, 400, 0, "微软雅黑")
+    GUICtrlSetFont($mnuClearAll, 9, 400, 0, "微软雅黑")
+    ; ================================================
 
     ; 重新加载已有的动作
     For $i = 0 To UBound($aActions) - 1
