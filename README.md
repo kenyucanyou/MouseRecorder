@@ -1,9 +1,10 @@
 # 🖱️ Mouse & Keyboard Macro Recorder
 ### 中文界面
-<img width="743" height="554" alt="image" src="https://github.com/user-attachments/assets/3b94236c-d76c-4316-8f83-0966f148066f" />
+<img width="952" height="706" alt="image" src="https://github.com/user-attachments/assets/817addfc-b934-4630-b071-f959e6262774" />
 
 ### English Interface
-<img width="741" height="555" alt="image" src="https://github.com/user-attachments/assets/1bd1dd17-664d-4f84-8acd-97eb655f9c8a" />
+<img width="952" height="705" alt="image" src="https://github.com/user-attachments/assets/0570d291-c934-4fbe-958e-11e03c7386ca" />
+
 
 # 🖱️ 鼠标键盘宏录制工具
 
