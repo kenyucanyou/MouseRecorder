@@ -1,981 +1,1140 @@
 #Region ;**** Directives created by AutoIt3Wrapper_GUI ****
-#AutoIt3Wrapper_Icon=..\Downloads\ico_mouse_128_28636.ico
+#AutoIt3Wrapper_Icon=..\..\Downloads\ic_mouse_128_28636.ico
 #AutoIt3Wrapper_UseX64=y
 #EndRegion ;**** Directives created by AutoIt3Wrapper_GUI ****
+; AutoIt鼠标键盘录制和重播软件
+; 版本: 3.6
+; 作者: AutoIT Recorder
+; 更新: 速度范围调整为0.1-3.0, 优化实际使用效果；增加录制/回放时自动切换英文输入法
 
 #include <GUIConstantsEx.au3>
 #include <WindowsConstants.au3>
-#include <Array.au3>
-#include <GuiListView.au3>
-#include <GuiStatusBar.au3>
-#include <File.au3>
-#include <Misc.au3>
+#include <EditConstants.au3>
 #include <ButtonConstants.au3>
-#include <FontConstants.au3>
+#include <StaticConstants.au3>
+#include <ComboConstants.au3>
+#include <File.au3>
+#include <Array.au3>
+#include <Misc.au3>
+#include <ListViewConstants.au3>
 
-; =========================
-;        全局配置
-; =========================
-Global $g_sLang = "CN" ; 默认中文: CN / 英文: EN
+; 全局变量
+Global $g_bIsRecording = False
+Global $g_bIsPlaying = False
+Global $g_aActions[0][6] ; [0]=类型, [1]=参数1, [2]=参数2, [3]=按键码, [4]=按键状态, [5]=延迟
+Global $g_nLastTime = 0
+Global $g_hGUI = 0
+Global $g_hCmbRunMode
+Global $g_hListView = 0
+Global $g_hLabelStatus = 0
+Global $g_nLoopCount = 1
+Global $g_hInputLoopCount, $g_hCheckLoop, $g_hCmbPlayMode, $g_hInputSpeed, $g_hSliderSpeed
+Global $g_hChkKeyboard, $g_hCmbMoveMode, $g_hInputThreshold, $g_hInputInterval
+Global $g_hBtnSpeedSlow, $g_hBtnSpeedNormal, $g_hBtnSpeedFast, $g_hBtnSpeedVeryFast, $g_hLabelSpeedPreview, $g_hCmbSpeedPreset
+Global $g_btnRecord, $g_btnStop, $g_btnPlay, $g_btnSave, $g_btnLoad, $g_btnClear
+Global $g_btnMoveUp, $g_btnMoveDown, $g_btnDelete, $g_btnEditDelay, $g_btnInsertDelay
+Global $g_hCmbMouseButtons, $g_hChkRecordKeyboard, $g_hChkRecordMouseMove
+; 输入法相关全局变量
+Global $g_hOriginalHKL_Record = 0 ; 录制前的输入法句柄
+Global $g_hOriginalHKL_Play = 0   ; 回放前的输入法句柄
 
-; 新增：播放控制与中止
-Global $g_bPlaying = False
-Global $g_bAbort = False
+; 键盘监控列表（常用键的虚拟键码，包含修饰键）
+Global $aKeysToMonitor = [0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x7B, 0x08, 0x09, 0x0D, 0x1B, 0x20, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x5B, 0x5C, 0x5D, 0x10, 0xA0, 0xA1, 0x11, 0xA2, 0xA3, 0x12, 0xA4, 0xA5, 0x14, 0x90, 0x91]
 
-; 组件句柄
-Global $chkRecordMove, $btnInsertDelay
-Global $hGUI, $btnRecord, $btnStop, $btnPlay, $btnSave, $btnLoad, $btnLang
-Global $lblMain, $lblLoop, $inputLoop, $List, $hStatus
-Global $hListContextMenu, $mnuDelete, $mnuMoveUp, $mnuMoveDown, $mnuClearAll
+; 按键名称映射（用于显示）
+Global $aKeyNames[256]
+$aKeyNames[0x08] = "Backspace"
+$aKeyNames[0x09] = "Tab"
+$aKeyNames[0x0D] = "Enter"
+$aKeyNames[0x1B] = "Esc"
+$aKeyNames[0x20] = "Space"
+$aKeyNames[0x25] = "Left"
+$aKeyNames[0x26] = "Up"
+$aKeyNames[0x27] = "Right"
+$aKeyNames[0x28] = "Down"
+$aKeyNames[0x2D] = "Insert"
+$aKeyNames[0x2E] = "Delete"
+$aKeyNames[0x5B] = "LWin"
+$aKeyNames[0x5C] = "RWin"
+$aKeyNames[0x5D] = "Apps"
+$aKeyNames[0x10] = "Shift"
+$aKeyNames[0xA0] = "LShift"
+$aKeyNames[0xA1] = "RShift"
+$aKeyNames[0x11] = "Ctrl"
+$aKeyNames[0xA2] = "LCtrl"
+$aKeyNames[0xA3] = "RCtrl"
+$aKeyNames[0x12] = "Alt"
+$aKeyNames[0xA4] = "LAlt"
+$aKeyNames[0xA5] = "RAlt"
+$aKeyNames[0x14] = "CapsLock"
+$aKeyNames[0x90] = "NumLock"
+$aKeyNames[0x91] = "ScrollLock"
+For $i = 0x30 To 0x39
+	$aKeyNames[$i] = Chr($i)
+Next
+For $i = 0x41 To 0x5A
+	$aKeyNames[$i] = Chr($i)
+Next
+For $i = 0x70 To 0x7B
+	$aKeyNames[$i] = "F" & ($i - 0x70 + 1)
+Next
 
-; 动作数组：5列 [time, type, x, y, label]
-;   - time  : 触发相对时间（毫秒）
-;   - type  : 原始动作类型（英文如 move/left_down/key_down/delay）
-;   - x     : 对鼠标=坐标X；对键盘=VK码；对delay=毫秒
-;   - y     : 对鼠标=坐标Y；其余=0
-;   - label : 显示说明的“存储值”（语言无关：A、Ctrl、LButton、500ms 等）
-Global $aActions[0][5]
+; 切换到英文输入法（返回原输入法句柄）
+Func _SetEnglishKeyboard()
+    ; 获取当前输入法句柄（0 表示当前线程）
+    Local $aResult = DllCall("user32.dll", "long", "GetKeyboardLayout", "long", 0)
+    If @error Or Not IsArray($aResult) Then
+        ; 获取失败，返回 0（后续不尝试恢复）
+        Return 0
+    EndIf
+    Local $hOriginal = $aResult[0]
 
-; 录制状态
-Global $bRecording = False
-Global $nStartTime
-Global $lastX = -1, $lastY = -1
-Global $lastLeft = 0, $lastRight = 0
-Global $lastKey[256]
+    ; 加载并激活美式英文键盘 (00000409)
+    DllCall("user32.dll", "long", "LoadKeyboardLayout", "str", "00000409", "int", 1) ; KLF_ACTIVATE = 1
+    If @error Then
+        ; 加载失败，原句柄仍可尝试恢复（虽然可能未切换）
+        Return $hOriginal
+    EndIf
 
-; =========================
-;     语言文本映射表
-; =========================
-Global $g_aLangText = [ _
-		["Title", "鼠标键盘宏录制器", "Mouse & Keyboard Macro Recorder"], _
-		["MainLabel", "鼠标 & 键盘 宏录制工具", "Mouse & Keyboard Macro Recorder"], _
-		["BtnRecord", "开始录制 (F2)", "Start Record (F2)"], _
-		["BtnStop", "停止录制 (F3)", "Stop Record (F3)"], _
-		["BtnPlay", "播放宏 (F4)", "Play Macro (F4)"], _
-		["BtnSave", "保存", "Save"], _
-		["BtnLoad", "加载", "Load"], _
-		["BtnLang", "中文/EN", "中文/EN"], _
-		["LblLoop", "循环次数：", "Loop Count:"], _
-		["MenuDelete", "删除选中行 (Del)", "Delete Selected Row (Del)"], _
-		["MenuMoveUp", "上移 (Ctrl+↑)", "Move Up (Ctrl+↑)"], _
-		["MenuMoveDown", "下移 (Ctrl+↓)", "Move Down (Ctrl+↓)"], _
-		["MenuClearAll", "清空全部动作", "Clear All Actions"], _
-		["StatusReady", " 就绪", " Ready"], _
-		["StatusActionCount", " 动作数：", " Action Count:"], _
-		["StatusRecording", " 正在录制... (按 F3 或停止按钮结束)", " Recording... (Press F3 or Stop Button to End)"], _
-		["StatusStopRecord", " 已停止录制 共 ", " Recording Stopped Total "], _
-		["StatusStopRecord2", " 条动作", " actions"], _
-		["StatusPlaying", " 正在播放... (按 ESC 可中止)", " Playing... (Press ESC to Stop)"], _
-		["StatusPlayStopped", " 播放已被用户中止", " Play Stopped by User"], _
-		["StatusPlayComplete", " 播放完成", " Play Completed"], _
-		["StatusDeleted", " 已删除 1 条动作 剩余 ", " Deleted 1 action Remaining "], _
-		["StatusMoved", " 动作已移动 当前第 ", " Action Moved Current No. "], _
-		["StatusCleared", " 已清空所有动作", " All Actions Cleared"], _
-		["StatusSaved", " 已保存到 ", " Saved to "], _
-		["StatusLoaded", " 已加载 ", " Loaded "], _
-		["MsgStartRecord", "开始录制", "Start Recording"], _
-		["MsgStartRecordText", "已开始录制鼠标和键盘操作", "Started recording mouse and keyboard actions"], _
-		["MsgStopRecord", "录制结束", "Recording Finished"], _
-		["MsgStopRecordText", "录制完成，共记录 ", "Recording completed, total "], _
-		["MsgStopRecordText2", " 条动作", " actions recorded"], _
-		["MsgNoActions", "提示", "Tip"], _
-		["MsgNoActionsText", "当前没有可播放的动作", "No actions to play"], _
-		["MsgStartPlay", "开始播放", "Start Playing"], _
-		["MsgStartPlayText", "即将开始播放，按 ESC 键可中途停止", "About to start playing, press ESC to stop"], _
-		["MsgPlayStopped", "已中止", "Aborted"], _
-		["MsgPlayStoppedText", "播放被手动停止", "Play stopped manually"], _
-		["MsgPlayComplete", "完成", "Completed"], _
-		["MsgPlayCompleteText", "宏播放结束", "Macro play finished"], _
-		["MsgConfirmClear", "确认", "Confirmation"], _
-		["MsgConfirmClearText", "确定要清空所有录制动作吗？", "Are you sure to clear all recorded actions?"], _
-		["DlgSaveTitle", "保存宏", "Save Macro"], _
-		["DlgLoadTitle", "打开宏", "Open Macro"], _
-		["ActionMove", "移动鼠标", "Mouse Move"], _
-		["ActionLBtnDown", "左键按下", "Left Button Down"], _
-		["ActionLBtnUp", "左键松开", "Left Button Up"], _
-		["ActionRBtnDown", "右键按下", "Right Button Down"], _
-		["ActionRBtnUp", "右键松开", "Right Button Up"], _
-		["ActionKeyDown", "按键按下", "Key Down"], _
-		["ActionKeyUp", "按键松开", "Key Up"], _
-		["ActionDelay", "延时", "Delay"], _
-		["ColTime", "时间(ms)", "Time(ms)"], _
-		["ColAction", "动作类型", "Action Type"], _
-		["ColXKey", "X/键码", "X/Key Code"], _
-		["ColY", "Y", "Y"], _
-		["ColLabel", "键名/说明", "Key/Text"], _
-		["ChkRecordMove", "录制鼠标移动", "Record Mouse Move"], _
-		["BtnInsertDelay", "插入延时", "Insert Delay"] _
-		]
+    ; 短暂延时确保切换完成
+    Sleep(50)
 
-; =========================
-;     语言工具函数
-; =========================
-Func GetLangText($sKey)
-	For $i = 0 To UBound($g_aLangText) - 1
-		If $g_aLangText[$i][0] = $sKey Then
-			If $g_sLang = "CN" Then
-				Return $g_aLangText[$i][1]
+    Return $hOriginal
+EndFunc
+
+; 恢复输入法
+Func _RestoreKeyboardLayout($hOriginal)
+    If $hOriginal = 0 Then Return
+
+    ; 激活原布局（KLF_ACTIVATE = 1）
+    DllCall("user32.dll", "long", "ActivateKeyboardLayout", "long", $hOriginal, "int", 1)
+    Sleep(50)
+EndFunc
+
+; 创建GUI界面
+Func CreateGUI()
+	$g_hGUI = GUICreate("AutoIt 鼠标键盘录制器 v3.6", 900, 680)
+	GUISetFont(9, 400, 0, "Microsoft YaHei")
+
+	; ========== 顶部控制按钮区域 ==========
+	Local $xBtn = 15, $yBtn = 10
+	$g_btnRecord = GUICtrlCreateButton("● 开始录制 (F2)", $xBtn, $yBtn, 110, 35)
+	GUICtrlSetTip(-1, "热键: F2 - 开始录制")
+	GUICtrlSetBkColor(-1, 0x90EE90)
+
+	$g_btnStop = GUICtrlCreateButton("■ 停止录制 (F3)", $xBtn + 120, $yBtn, 110, 35)
+	GUICtrlSetTip(-1, "热键: F3 - 停止录制")
+	GUICtrlSetBkColor(-1, 0xFFB6C1)
+	GUICtrlSetState(-1, $GUI_DISABLE)
+
+	$g_btnPlay = GUICtrlCreateButton("▶ 播放动作 (F4)", $xBtn + 240, $yBtn, 110, 35)
+	GUICtrlSetTip(-1, "热键: F4 - 播放动作")
+	GUICtrlSetBkColor(-1, 0x87CEEB)
+
+	$g_btnSave = GUICtrlCreateButton("💾 保存动作", $xBtn + 460, $yBtn, 110, 35)
+	GUICtrlSetBkColor(-1, 0xFFD700)
+	GUICtrlSetFont(-1, 10, 800)
+
+	$g_btnLoad = GUICtrlCreateButton("📂 加载动作", $xBtn + 580, $yBtn, 110, 35)
+	GUICtrlSetBkColor(-1, 0xFFD700)
+	GUICtrlSetFont(-1, 10, 700)
+
+	$g_btnClear = GUICtrlCreateButton("🗑 清空列表", $xBtn + 700, $yBtn, 110, 35)
+	GUICtrlSetBkColor(-1, 0xFF6347)
+	GUICtrlSetFont(-1, 10, 800)
+
+	; ========== 录制设置分组框 ==========
+	Local $yGroup = 55
+	GUICtrlCreateGroup("录制设置", 15, $yGroup, 470, 110)
+
+	GUICtrlCreateLabel("鼠标按键:", 30, $yGroup + 25, 70, 20)
+	$g_hCmbMouseButtons = GUICtrlCreateCombo("所有", 100, $yGroup + 23, 90, 21)
+	GUICtrlSetData(-1, "左键|右键|中键|所有", "所有")
+
+	GUICtrlCreateLabel("移动模式:", 200, $yGroup + 25, 70, 20)
+	$g_hCmbMoveMode = GUICtrlCreateCombo("距离阈值", 270, $yGroup + 23, 80, 21)
+	GUICtrlSetData(-1, "时间间隔", "距离阈值")
+
+	GUICtrlCreateLabel("阈值:", 360, $yGroup + 25, 40, 20)
+	$g_hInputThreshold = GUICtrlCreateInput("20", 400, $yGroup + 23, 55, 21)
+	GUICtrlCreateLabel("px", 460, $yGroup + 25, 20, 20)
+
+	$g_hInputInterval = GUICtrlCreateInput("50", 400, $yGroup + 23, 55, 21)
+	GUICtrlSetState(-1, $GUI_HIDE)
+	GUICtrlCreateLabel("ms", 460, $yGroup + 25, 20, 20)
+	GUICtrlSetState(-1, $GUI_HIDE)
+
+	GUICtrlCreateLabel("移动阈值:", 30, $yGroup + 55, 70, 20)
+	$g_hChkRecordMouseMove = GUICtrlCreateCheckbox("录制鼠标移动", 100, $yGroup + 55, 110, 20)
+	GUICtrlSetState(-1, $GUI_UNCHECKED)
+
+	$g_hChkRecordKeyboard = GUICtrlCreateCheckbox("录制键盘", 220, $yGroup + 55, 100, 20)
+	GUICtrlSetState(-1, $GUI_CHECKED)
+
+	; 录制设置行4：运行模式
+	GUICtrlCreateLabel("运行模式:", 30, 143, 70, 22)
+	$g_hCmbRunMode = GUICtrlCreateCombo("", 100, 140, 90, 22)
+	GUICtrlSetData(-1, "保持前台|最小化|隐藏", "保持前台")
+
+	; ========== 回放设置分组框 ==========
+	GUICtrlCreateGroup("回放设置", 490, $yGroup, 435, 110)
+
+	GUICtrlCreateLabel("回放次数:", 495, $yGroup + 25, 70, 20)
+	$g_hInputLoopCount = GUICtrlCreateInput("1", 555, $yGroup + 23, 55, 21)
+	GUICtrlSetLimit(-1, 3)
+
+	$g_hCheckLoop = GUICtrlCreateCheckbox("无限循环", 615, $yGroup + 25, 90, 20)
+
+	GUICtrlCreateLabel("速度倍率:", 495, $yGroup + 55, 70, 20)
+	$g_hInputSpeed = GUICtrlCreateInput("1.0", 555, $yGroup + 53, 55, 21)
+	GUICtrlSetTip(-1, "0.1 ~ 3.0")
+
+	GUICtrlCreateLabel("慢", 618, $yGroup + 55, 20, 20)
+	$g_hSliderSpeed = GUICtrlCreateSlider(630, $yGroup + 53, 120, 21)
+	GUICtrlSetLimit(-1, 100, 0)
+	GUICtrlSetData(-1, 50)
+	GUICtrlCreateLabel("快", 745, $yGroup + 55, 20, 20)
+
+	GUICtrlCreateGroup("", -99, -99, 1, 1) ; 结束分组框
+
+	; ========== 速度预设分组框 ==========
+	Local $ySpeedGroup = 175
+	GUICtrlCreateGroup("速度预设", 15, $ySpeedGroup, 870, 50)
+
+	$g_hCmbSpeedPreset = GUICtrlCreateCombo("自定义", 30, $ySpeedGroup + 20, 130, 21)
+	GUICtrlSetData(-1, "极慢 0.25x|慢速 0.5x|正常 1.0x|快速 1.5x|极快 2.0x|超快 3.0x", "正常 1.0x")
+
+	$g_hBtnSpeedSlow = GUICtrlCreateButton("0.5x", 175, $ySpeedGroup + 18, 60, 25)
+	GUICtrlSetTip(-1, "慢速播放 (0.5倍)")
+	GUICtrlSetBkColor(-1, 0x87CEEB)
+
+	$g_hBtnSpeedNormal = GUICtrlCreateButton("1.0x", 245, $ySpeedGroup + 18, 60, 25)
+	GUICtrlSetTip(-1, "正常速度 (1.0倍)")
+	GUICtrlSetBkColor(-1, 0x90EE90)
+
+	$g_hBtnSpeedFast = GUICtrlCreateButton("1.5x", 315, $ySpeedGroup + 18, 60, 25)
+	GUICtrlSetTip(-1, "快速播放 (1.5倍)")
+	GUICtrlSetBkColor(-1, 0xFFB6C1)
+
+	$g_hBtnSpeedVeryFast = GUICtrlCreateButton("2.0x", 385, $ySpeedGroup + 18, 60, 25)
+	GUICtrlSetTip(-1, "极速播放 (2.0倍)")
+	GUICtrlSetBkColor(-1, 0xFF6347)
+
+	$g_hLabelSpeedPreview = GUICtrlCreateLabel("当前速度: 1.0x (正常)", 460, $ySpeedGroup + 20, 380, 21)
+	GUICtrlSetColor(-1, 0x000080)
+	GUICtrlSetFont(-1, 9, 600)
+
+	GUICtrlCreateGroup("", -99, -99, 1, 1) ; 结束分组框
+
+	; ========== 动作列表分组框 ==========
+	Local $yListGroup = 240
+	GUICtrlCreateGroup("动作列表", 15, $yListGroup, 700, 380)
+
+	$g_hListView = GUICtrlCreateListView("#|类型|参数1|参数2|按键|状态|延迟(ms)", 30, $yListGroup + 20, 670, 350, BitOR($LVS_REPORT, $LVS_SHOWSELALWAYS))
+	_GUICtrlListView_SetColumnWidth($g_hListView, 0, 40)
+	_GUICtrlListView_SetColumnWidth($g_hListView, 1, 80)
+	_GUICtrlListView_SetColumnWidth($g_hListView, 2, 75)
+	_GUICtrlListView_SetColumnWidth($g_hListView, 3, 75)
+	_GUICtrlListView_SetColumnWidth($g_hListView, 4, 60)
+	_GUICtrlListView_SetColumnWidth($g_hListView, 5, 55)
+	_GUICtrlListView_SetColumnWidth($g_hListView, 6, 80)
+	GUICtrlSetBkColor(-1, 0xFFFFFF)
+
+	GUICtrlCreateGroup("", -99, -99, 1, 1) ; 结束分组框
+
+	; ========== 编辑操作分组框 ==========
+	Local $yEditGroup = 240
+	GUICtrlCreateGroup("编辑操作", 725, $yEditGroup, 160, 380)
+
+	Local $btnEditY = $yEditGroup + 25
+	$g_btnMoveUp = GUICtrlCreateButton("↑ 上移", 740, $btnEditY, 130, 35)
+	GUICtrlSetTip(-1, "将选中动作向上移动")
+	GUICtrlSetBkColor(-1, 0xADD8E6)
+
+	$g_btnMoveDown = GUICtrlCreateButton("↓ 下移", 740, $btnEditY + 45, 130, 35)
+	GUICtrlSetTip(-1, "将选中动作向下移动")
+	GUICtrlSetBkColor(-1, 0xADD8E6)
+
+	$g_btnEditDelay = GUICtrlCreateButton("✎ 修改延迟", 740, $btnEditY + 90, 130, 35)
+	GUICtrlSetTip(-1, "修改选中动作的延迟时间")
+	GUICtrlSetBkColor(-1, 0xFFD700)
+
+	$g_btnInsertDelay = GUICtrlCreateButton("⏱ 插入延迟", 740, $btnEditY + 135, 130, 35)
+	GUICtrlSetTip(-1, "在选中动作前插入一个等待")
+	GUICtrlSetBkColor(-1, 0x90EE90)
+
+	$g_btnDelete = GUICtrlCreateButton("× 删除", 740, $btnEditY + 180, 130, 35)
+	GUICtrlSetTip(-1, "删除选中的动作")
+	GUICtrlSetBkColor(-1, 0xFFB6C1)
+
+	GUICtrlCreateGroup("", -99, -99, 1, 1) ; 结束分组框
+
+	; ========== 状态栏 ==========
+	$g_hLabelStatus = GUICtrlCreateLabel("状态: 就绪 | 动作数: 0", 15, 625, 870, 25)
+	GUICtrlSetFont(-1, 9, 400)
+	GUICtrlSetColor(-1, 0x000080)
+
+	; ========== 热键说明 ==========
+	Local $lblHotKeys = GUICtrlCreateLabel("热键: [F2]开始录制  [F3]停止录制  [F4]播放动作  [ESC]停止回放", 15, 645, 870, 20)
+	GUICtrlSetFont(-1, 10, 400, 2)
+	GUICtrlSetColor(-1, 0x808080)
+
+	; 注册热键
+	HotKeySet("{F2}", "StartRecording")
+	HotKeySet("{F3}", "StopRecording")
+	HotKeySet("{F4}", "PlayActions")
+	HotKeySet("{ESC}", "StopPlayback")
+
+	; 切换输入框显示
+	GUIRegisterMsg($WM_COMMAND, "WM_COMMAND")
+
+	GUISetState(@SW_SHOW)
+EndFunc   ;==>CreateGUI
+
+; 处理组合框切换事件
+Func WM_COMMAND($hWnd, $iMsg, $wParam, $lParam)
+	#forceref $hWnd, $iMsg, $lParam
+	Local $nCode = BitShift($wParam, 16)
+	If $nCode = $CBN_SELCHANGE Then
+		Local $hCtl = $lParam
+		If $hCtl = GUICtrlGetHandle($g_hCmbMoveMode) Then
+			Local $sMode = GUICtrlRead($g_hCmbMoveMode)
+			If $sMode = "距离阈值" Then
+				GUICtrlSetState($g_hInputThreshold, $GUI_SHOW)
+				GUICtrlSetState($g_hInputInterval, $GUI_HIDE)
 			Else
-				Return $g_aLangText[$i][2]
+				GUICtrlSetState($g_hInputThreshold, $GUI_HIDE)
+				GUICtrlSetState($g_hInputInterval, $GUI_SHOW)
+			EndIf
+		ElseIf $hCtl = GUICtrlGetHandle($g_hCmbSpeedPreset) Then
+			; 速度预设选择变化
+			Local $sPreset = GUICtrlRead($g_hCmbSpeedPreset)
+			If $sPreset <> "自定义" Then
+				Local $aParts = StringSplit($sPreset, " ")
+				If $aParts[0] >= 2 Then
+					Local $fSpeed = Number(StringReplace($aParts[2], "x", ""))
+					SetSpeedPreset($fSpeed)
+				EndIf
 			EndIf
 		EndIf
-	Next
-	Return $sKey
-EndFunc   ;==>GetLangText
-
-Func _VKToName($vk)
-	$vk = Number($vk)
-	If $vk >= 0x41 And $vk <= 0x5A Then Return Chr($vk) ; A..Z
-	If $vk >= 0x30 And $vk <= 0x39 Then Return Chr($vk) ; 0..9
-
-	Switch $vk
-		Case 0x1B
-			Return "Esc"
-		Case 0x0D
-			Return "Enter"
-		Case 0x09
-			Return "Tab"
-		Case 0x20
-			Return "Space"
-		Case 0x08
-			Return "Backspace"
-		Case 0x2E
-			Return "Delete"
-		Case 0x24
-			Return "Home"
-		Case 0x23
-			Return "End"
-		Case 0x21
-			Return "PageUp"
-		Case 0x22
-			Return "PageDown"
-		Case 0x25
-			Return "Left"
-		Case 0x26
-			Return "Up"
-		Case 0x27
-			Return "Right"
-		Case 0x28
-			Return "Down"
-		Case 0x10
-			Return "Shift"
-		Case 0x11
-			Return "Ctrl"
-		Case 0x12
-			Return "Alt"
-		Case 0x5B
-			Return "LWin"
-		Case 0x5C
-			Return "RWin"
-		Case 0xBA
-			Return ";"
-		Case 0xBB
-			Return "="
-		Case 0xBC
-			Return ","
-		Case 0xBD
-			Return "-"
-		Case 0xBE
-			Return "."
-		Case 0xBF
-			Return "/"
-		Case 0xDB
-			Return "["
-		Case 0xDC
-			Return "\"
-		Case 0xDD
-			Return "]"
-		Case 0xDE
-			Return "'"
-	EndSwitch
-	If $vk >= 0x70 And $vk <= 0x87 Then Return "F" & ($vk - 0x6F) ; F1..F24
-	Return "VK_" & Hex($vk, 2) ; 回退
-EndFunc   ;==>_VKToName
-
-Func _ToDisplayLabel($sActionType, $sStored)
-	If $sActionType = "left_down" Or $sActionType = "left_up" Then
-		Return ($g_sLang = "CN" ? "左键" : "Left Button")
-	ElseIf $sActionType = "right_down" Or $sActionType = "right_up" Then
-		Return ($g_sLang = "CN" ? "右键" : "Right Button")
-	ElseIf $sActionType = "middle_down" Or $sActionType = "middle_up" Then
-		Return ($g_sLang = "CN" ? "中键" : "Middle Button")
-	ElseIf $sActionType = "move" Then
-		Return ($g_sLang = "CN" ? "移动" : "Move")
-	ElseIf $sActionType = "delay" Then
-		Return $sStored ; 例如 "500ms"
-	EndIf
-	Return $sStored ; 键盘/其他：直接显示存储值
-EndFunc   ;==>_ToDisplayLabel
-
-; 播放控制：ESC中止 / 安全释放 / 可中断睡眠
-Func _AbortPlay()
-	$g_bAbort = True
-EndFunc   ;==>_AbortPlay
-
-Func _ReleaseSafety()
-	MouseUp("left")
-	MouseUp("right")
-	Local $aMods[5] = [0x10, 0x11, 0x12, 0x5B, 0x5C] ; Shift/Ctrl/Alt/LWin/RWin
-	For $i = 0 To UBound($aMods) - 1
-		DllCall("user32.dll", "none", "keybd_event", "byte", $aMods[$i], "byte", 0, "dword", 2, "ulong_ptr", 0)
-	Next
-EndFunc   ;==>_ReleaseSafety
-
-Func _DoEvents()
-	Local $msg = GUIGetMsg()
-	; 读出让GUI保持响应
-EndFunc   ;==>_DoEvents
-
-Func _SleepAbortable($ms)
-	Local $t0 = TimerInit()
-	While TimerDiff($t0) < $ms
-		If $g_bAbort Or _IsPressed("1B") Then Return False
-		_DoEvents()
-		Sleep(10)
-	WEnd
-	Return True
-EndFunc   ;==>_SleepAbortable
-
-; =========================
-;         GUI
-; =========================
-$hGUI = GUICreate(GetLangText("Title"), 740, 520, -1, -1, BitOR($WS_OVERLAPPEDWINDOW, $WS_CLIPCHILDREN))
-GUISetBkColor(0xF5F6F5)
-
-$lblMain = GUICtrlCreateLabel(GetLangText("MainLabel"), 30, 15, 680, 40)
-GUICtrlSetFont(-1, 16, $FW_BOLD, 0, "微软雅黑")
-GUICtrlSetColor(-1, 0x2C3E50)
-
-Local $btnW1 = 130, $btnW2 = 60, $btnH = 38, $btnY = 65, $gap = 10
-$btnRecord = GUICtrlCreateButton(GetLangText("BtnRecord"), 30, $btnY, $btnW1, $btnH)
-GUICtrlSetBkColor(-1, 0x27AE60)
-GUICtrlSetColor(-1, 0xFFFFFF)
-GUICtrlSetFont(-1, 10, $FW_SEMIBOLD, 0, "微软雅黑")
-
-$btnStop = GUICtrlCreateButton(GetLangText("BtnStop"), 30 + $btnW1 + $gap, $btnY, $btnW1, $btnH)
-GUICtrlSetBkColor(-1, 0xE74C3C)
-GUICtrlSetColor(-1, 0xFFFFFF)
-GUICtrlSetFont(-1, 10, $FW_SEMIBOLD, 0, "微软雅黑")
-
-$btnPlay = GUICtrlCreateButton(GetLangText("BtnPlay"), 30 + ($btnW1 + $gap) * 2, $btnY, $btnW1, $btnH)
-GUICtrlSetBkColor(-1, 0x3498DB)
-GUICtrlSetColor(-1, 0xFFFFFF)
-GUICtrlSetFont(-1, 10, $FW_SEMIBOLD, 0, "微软雅黑")
-
-$btnSave = GUICtrlCreateButton(GetLangText("BtnSave"), 30 + ($btnW1 + $gap) * 3, $btnY, $btnW2, $btnH)
-GUICtrlSetBkColor(-1, 0x95A5A6)
-GUICtrlSetColor(-1, 0xFFFFFF)
-GUICtrlSetFont(-1, 10, 400, 0, "微软雅黑")
-
-$btnLoad = GUICtrlCreateButton(GetLangText("BtnLoad"), 30 + ($btnW1 + $gap) * 3 + $btnW2 + $gap, $btnY, $btnW2, $btnH)
-GUICtrlSetBkColor(-1, 0x95A5A6)
-GUICtrlSetColor(-1, 0xFFFFFF)
-GUICtrlSetFont(-1, 10, 400, 0, "微软雅黑")
-
-$btnLang = GUICtrlCreateButton(GetLangText("BtnLang"), 30 + ($btnW1 + $gap) * 3 + ($btnW2 + $gap) * 2, $btnY, $btnW2, $btnH)
-GUICtrlSetBkColor(-1, 0x8E44AD)
-GUICtrlSetColor(-1, 0xFFFFFF)
-GUICtrlSetFont(-1, 10, 400, 0, "微软雅黑")
-
-$lblLoop = GUICtrlCreateLabel(GetLangText("LblLoop"), 30, 115, 80, 24)
-GUICtrlSetFont(-1, 10, 400, 0, "微软雅黑")
-GUICtrlSetColor(-1, 0x34495E)
-
-$inputLoop = GUICtrlCreateInput("1", 110, 112, 60, 28)
-GUICtrlSetFont(-1, 10, 400, 0, "Consolas")
-GUICtrlSetBkColor(-1, 0xFFFFFF)
-
-$chkRecordMove = GUICtrlCreateCheckbox(GetLangText("ChkRecordMove"), 200, 115, 160, 24)
-GUICtrlSetFont(-1, 10, 400, 0, "微软雅黑")
-GUICtrlSetColor(-1, 0x34495E)
-GUICtrlSetState(-1, $GUI_UNCHECKED)
-
-$btnInsertDelay = GUICtrlCreateButton(GetLangText("BtnInsertDelay"), 380, 112, 160, 28)
-GUICtrlSetFont(-1, 10, 400, 0, "微软雅黑")
-GUICtrlSetBkColor(-1, 0xF39C12)
-GUICtrlSetColor(-1, 0xFFFFFF)
-
-; === ListView（5列） ===
-$List = GUICtrlCreateListView( _
-		GetLangText("ColTime") & "|" & _
-		GetLangText("ColAction") & "|" & _
-		GetLangText("ColXKey") & "|" & _
-		GetLangText("ColY") & "|" & _
-		GetLangText("ColLabel"), _
-		30, 150, 680, 320, _
-		BitOR($LVS_REPORT, $LVS_SINGLESEL, $LVS_SHOWSELALWAYS) _
-		)
-_GUICtrlListView_SetExtendedListViewStyle($List, BitOR($LVS_EX_FULLROWSELECT, $LVS_EX_GRIDLINES, $LVS_EX_DOUBLEBUFFER, $LVS_EX_FLATSB))
-_GUICtrlListView_SetBkColor($List, 0xFCFCFC)
-_GUICtrlListView_SetTextBkColor($List, 0xFCFCFC)
-_GUICtrlListView_SetTextColor($List, 0x2C3E50)
-_GUICtrlListView_SetColumnWidth($List, 0, 110)
-_GUICtrlListView_SetColumnWidth($List, 1, 180)
-_GUICtrlListView_SetColumnWidth($List, 2, 90)
-_GUICtrlListView_SetColumnWidth($List, 3, 90)
-_GUICtrlListView_SetColumnWidth($List, 4, 140)
-GUICtrlSetFont($List, 10, 400, 0, "Consolas")
-
-; 右键菜单
-$hListContextMenu = GUICtrlCreateContextMenu($List)
-$mnuDelete = GUICtrlCreateMenuItem(GetLangText("MenuDelete"), $hListContextMenu)
-$mnuMoveUp = GUICtrlCreateMenuItem(GetLangText("MenuMoveUp"), $hListContextMenu)
-$mnuMoveDown = GUICtrlCreateMenuItem(GetLangText("MenuMoveDown"), $hListContextMenu)
-GUICtrlCreateMenuItem("", $hListContextMenu)
-$mnuClearAll = GUICtrlCreateMenuItem(GetLangText("MenuClearAll"), $hListContextMenu)
-GUICtrlSetFont($mnuDelete, 9, 400, 0, "微软雅黑")
-GUICtrlSetFont($mnuMoveUp, 9, 400, 0, "微软雅黑")
-GUICtrlSetFont($mnuMoveDown, 9, 400, 0, "微软雅黑")
-GUICtrlSetFont($mnuClearAll, 9, 400, 0, "微软雅黑")
-
-; 状态栏
-$hStatus = _GUICtrlStatusBar_Create($hGUI)
-_GUICtrlStatusBar_SetSimple($hStatus, False)
-Local $aPartsWidths[2] = [400, -1]
-_GUICtrlStatusBar_SetParts($hStatus, $aPartsWidths)
-_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusReady"), 0)
-_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusActionCount") & "0 ", 1)
-
-GUISetState()
-
-; 热键
-HotKeySet("{F2}", "StartRecording")
-HotKeySet("{F3}", "StopRecording")
-HotKeySet("{F4}", "PlayMacro")
-; ESC 在 PlayMacro 播放期间动态注册
-
-; =========================
-;       GUI 主循环
-; =========================
-While 1
-	$msg = GUIGetMsg(1)
-	Switch $msg[0]
-		Case $GUI_EVENT_CLOSE
-			Exit
-		Case $btnRecord
-			StartRecording()
-		Case $btnStop
-			StopRecording()
-		Case $btnPlay
-			PlayMacro()
-		Case $btnSave
-			SaveMacro()
-		Case $btnLoad
-			LoadMacro()
-		Case $btnLang
-			SwitchLanguage()
-		Case $mnuDelete
-			DeleteSelectedItem()
-		Case $mnuMoveUp
-			MoveSelectedItem(-1)
-		Case $mnuMoveDown
-			MoveSelectedItem(1)
-		Case $btnInsertDelay
-			InsertDelay()
-		Case $mnuClearAll
-			If MsgBox(4 + 32 + 256, GetLangText("MsgConfirmClear"), GetLangText("MsgConfirmClearText")) = 6 Then
-				ReDim $aActions[0][5]
-				_GUICtrlListView_DeleteAllItems($List)
-				_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusCleared"), 0)
-				_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusActionCount") & "0 ", 1)
+	ElseIf $nCode = $EN_CHANGE Then
+		Local $hCtl = $lParam
+		If $hCtl = GUICtrlGetHandle($g_hInputSpeed) Then
+			; 输入框变化时同步滑块和预览
+			Local $fSpeed = Number(GUICtrlRead($g_hInputSpeed))
+			If $fSpeed > 0 And $fSpeed <= 3 Then
+				Local $nSliderPos = Int(($fSpeed - 0.1) / (3 - 0.1) * 100)
+				GUICtrlSetData($g_hSliderSpeed, $nSliderPos)
+				UpdateSpeedPreview($fSpeed)
 			EndIf
-	EndSwitch
-
-	; 快捷键：Delete / Ctrl+Up / Ctrl+Down
-	If _IsPressed("2E") Then
-		DeleteSelectedItem()
-		Sleep(150)
+		EndIf
 	EndIf
-	If _IsPressed("11") Then
-		If _IsPressed("26") Then MoveSelectedItem(-1)
-		Sleep(120)
-		If _IsPressed("28") Then MoveSelectedItem(1)
-		Sleep(120)
-	EndIf
-	Sleep(10)
-WEnd
+EndFunc   ;==>WM_COMMAND
 
-; =========================
-;       功能函数
-; =========================
-Func SwitchLanguage()
-	$g_sLang = ($g_sLang = "CN") ? "EN" : "CN"
-
-	WinSetTitle($hGUI, "", GetLangText("Title"))
-	GUICtrlSetData($lblMain, GetLangText("MainLabel"))
-	GUICtrlSetData($btnRecord, GetLangText("BtnRecord"))
-	GUICtrlSetData($btnStop, GetLangText("BtnStop"))
-	GUICtrlSetData($btnPlay, GetLangText("BtnPlay"))
-	GUICtrlSetData($btnSave, GetLangText("BtnSave"))
-	GUICtrlSetData($btnLoad, GetLangText("BtnLoad"))
-	GUICtrlSetData($btnLang, GetLangText("BtnLang"))
-	GUICtrlSetData($lblLoop, GetLangText("LblLoop"))
-	GUICtrlSetData($chkRecordMove, GetLangText("ChkRecordMove"))
-	GUICtrlSetData($btnInsertDelay, GetLangText("BtnInsertDelay"))
-
-	; 重建 ListView（5列）
-	GUICtrlDelete($List)
-	$List = GUICtrlCreateListView( _
-			GetLangText("ColTime") & "|" & _
-			GetLangText("ColAction") & "|" & _
-			GetLangText("ColXKey") & "|" & _
-			GetLangText("ColY") & "|" & _
-			GetLangText("ColLabel"), _
-			30, 150, 680, 320, _
-			BitOR($LVS_REPORT, $LVS_SINGLESEL, $LVS_SHOWSELALWAYS) _
-			)
-	_GUICtrlListView_SetExtendedListViewStyle($List, BitOR($LVS_EX_FULLROWSELECT, $LVS_EX_GRIDLINES, $LVS_EX_DOUBLEBUFFER, $LVS_EX_FLATSB))
-	_GUICtrlListView_SetBkColor($List, 0xFCFCFC)
-	_GUICtrlListView_SetTextBkColor($List, 0xFCFCFC)
-	_GUICtrlListView_SetTextColor($List, 0x2C3E50)
-	_GUICtrlListView_SetColumnWidth($List, 0, 110)
-	_GUICtrlListView_SetColumnWidth($List, 1, 180)
-	_GUICtrlListView_SetColumnWidth($List, 2, 90)
-	_GUICtrlListView_SetColumnWidth($List, 3, 90)
-	_GUICtrlListView_SetColumnWidth($List, 4, 140)
-	GUICtrlSetFont($List, 10, 400, 0, "Consolas")
-
-	; 右键菜单也要重建以绑定到新的List控件
-	$hListContextMenu = GUICtrlCreateContextMenu($List)
-	$mnuDelete = GUICtrlCreateMenuItem(GetLangText("MenuDelete"), $hListContextMenu)
-	$mnuMoveUp = GUICtrlCreateMenuItem(GetLangText("MenuMoveUp"), $hListContextMenu)
-	$mnuMoveDown = GUICtrlCreateMenuItem(GetLangText("MenuMoveDown"), $hListContextMenu)
-	GUICtrlCreateMenuItem("", $hListContextMenu)
-	$mnuClearAll = GUICtrlCreateMenuItem(GetLangText("MenuClearAll"), $hListContextMenu)
-	GUICtrlSetFont($mnuDelete, 9, 400, 0, "微软雅黑")
-	GUICtrlSetFont($mnuMoveUp, 9, 400, 0, "微软雅黑")
-	GUICtrlSetFont($mnuMoveDown, 9, 400, 0, "微软雅黑")
-	GUICtrlSetFont($mnuClearAll, 9, 400, 0, "微软雅黑")
-
-	; 重新加载已有动作（语言化显示）
-	For $i = 0 To UBound($aActions) - 1
-		Local $t = Round($aActions[$i][0], 0)
-		Local $sType = $aActions[$i][1]
-		Local $sDispType = ""
-		Switch $sType
-			Case "move"
-				$sDispType = GetLangText("ActionMove")
-			Case "left_down"
-				$sDispType = GetLangText("ActionLBtnDown")
-			Case "left_up"
-				$sDispType = GetLangText("ActionLBtnUp")
-			Case "right_down"
-				$sDispType = GetLangText("ActionRBtnDown")
-			Case "right_up"
-				$sDispType = GetLangText("ActionRBtnUp")
-			Case "key_down"
-				$sDispType = GetLangText("ActionKeyDown")
-			Case "key_up"
-				$sDispType = GetLangText("ActionKeyUp")
-			Case "delay"
-				$sDispType = GetLangText("ActionDelay")
-				; 兼容旧中文类型字符串
-			Case "移动鼠标"
-				$sType = "move" ; 纠正存储
-				$sDispType = GetLangText("ActionMove")
-			Case "左键按下"
-				$sType = "left_down" ; 纠正存储
-				$sDispType = GetLangText("ActionLBtnDown")
-			Case "左键松开"
-				$sType = "left_up"
-				$sDispType = GetLangText("ActionLBtnUp")
-			Case "右键按下"
-				$sType = "right_down"
-				$sDispType = GetLangText("ActionRBtnDown")
-			Case "右键松开"
-				$sType = "right_up"
-				$sDispType = GetLangText("ActionRBtnUp")
-			Case "按键按下"
-				$sType = "key_down"
-				$sDispType = GetLangText("ActionKeyDown")
-			Case "按键松开"
-				$sType = "key_up"
-				$sDispType = GetLangText("ActionKeyUp")
-		EndSwitch
-
-		Local $sLabelDisp = _ToDisplayLabel($sType, $aActions[$i][4])
-		GUICtrlCreateListViewItem( _
-				$t & "|" & _
-				$sDispType & "|" & _
-				$aActions[$i][2] & "|" & _
-				$aActions[$i][3] & "|" & _
-				$sLabelDisp, _
-				$List _
-				)
-	Next
-
-	; 更新状态栏
-	Local $iCount = UBound($aActions)
-	_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusReady"), 0)
-	_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusActionCount") & $iCount & " ", 1)
-EndFunc   ;==>SwitchLanguage
-
-; 录制
+; 开始录制
 Func StartRecording()
-	If $bRecording Then Return
-	ReDim $aActions[0][5]
-	_GUICtrlListView_DeleteAllItems($List)
+	If $g_bIsRecording Or $g_bIsPlaying Then Return
+
+	; 重置静态变量（通过重新声明静态变量并赋值）
+	#forcedef $nLastX, $nLastY, $nLastMouseLeft, $nLastMouseRight, $nLastMouseMiddle, $aLastKeyState
+	Static $nLastX = -1, $nLastY = -1, $nLastMouseLeft = 0, $nLastMouseRight = 0, $nLastMouseMiddle = 0, $aLastKeyState[256] = [0]
+	$nLastX = -1
+	$nLastY = -1
+	$nLastMouseLeft = 0
+	$nLastMouseRight = 0
+	$nLastMouseMiddle = 0
 	For $i = 0 To 255
-		$lastKey[$i] = 0
+		$aLastKeyState[$i] = 0
 	Next
-	$nStartTime = TimerInit()
-	$bRecording = True
-	AdlibRegister("CaptureMouse", 20)
-	AdlibRegister("CaptureKeyboard", 20)
-	_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusRecording"), 0)
-	_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusActionCount") & "0 ", 1)
-	MsgBox(64, GetLangText("MsgStartRecord"), GetLangText("MsgStartRecordText"))
+
+	; 录制前切换到英文输入法并保存原状态
+	$g_hOriginalHKL_Record = _SetEnglishKeyboard()
+
+	$g_bIsRecording = True
+	ReDim $g_aActions[0][6]
+	$g_nLastTime = TimerInit()
+
+	; 清空ListView
+	GUICtrlSendMsg($g_hListView, 0x1009, 0, 0) ; LVM_DELETEALLITEMS
+	UpdateStatus("正在录制...", True)
+	UpdateButtonStates()
+
+	; 开始捕获事件
+	AdlibRegister("CaptureEvents", 10)
 EndFunc   ;==>StartRecording
 
+; 停止录制
 Func StopRecording()
-	If Not $bRecording Then Return
-	$bRecording = False
-	AdlibUnRegister("CaptureMouse")
-	AdlibUnRegister("CaptureKeyboard")
-	Local $cnt = UBound($aActions)
-	_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusStopRecord") & $cnt & GetLangText("StatusStopRecord2"), 0)
-	_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusActionCount") & $cnt, 1)
-	MsgBox(64, GetLangText("MsgStopRecord"), GetLangText("MsgStopRecordText") & $cnt & GetLangText("MsgStopRecordText2"))
+	If Not $g_bIsRecording Then Return
+	$g_bIsRecording = False
+	AdlibUnRegister("CaptureEvents")
+
+	; 停止录制后恢复原输入法
+	_RestoreKeyboardLayout($g_hOriginalHKL_Record)
+	$g_hOriginalHKL_Record = 0
+
+	UpdateStatus("录制完成", False)
+	UpdateButtonStates()
 EndFunc   ;==>StopRecording
 
-Func CaptureMouse()
-	If Not $bRecording Then Return
-	Local $pos = MouseGetPos()
-	Local $x = $pos[0], $y = $pos[1]
-	Local $left = _IsPressed("01"), $right = _IsPressed("02")
+; 捕获鼠标和键盘事件
+Func CaptureEvents()
+	If Not $g_bIsRecording Then Return
 
-	If GUICtrlRead($chkRecordMove) = $GUI_CHECKED Then
-		If $x <> $lastX Or $y <> $lastY Then
-			AddAction("move", $x, $y)
-			$lastX = $x
-			$lastY = $y
-		EndIf
-	Else
-		$lastX = $x
-		$lastY = $y
-	EndIf
+	; 静态变量（保留上一次状态）
+	Static $nLastX = -1, $nLastY = -1, $nLastMouseLeft = 0, $nLastMouseRight = 0, $nLastMouseMiddle = 0
+	Static $aLastKeyState[256] = [0]
 
-	If $left And Not $lastLeft Then AddAction("left_down", $x, $y)
-	If Not $left And $lastLeft Then AddAction("left_up", $x, $y)
-	If $right And Not $lastRight Then AddAction("right_down", $x, $y)
-	If Not $right And $lastRight Then AddAction("right_up", $x, $y)
+	Local $nCurrentX = MouseGetPos(0)
+	Local $nCurrentY = MouseGetPos(1)
+	Local $bMouseLeft = _IsPressed(0x01)
+	Local $bMouseRight = _IsPressed(0x02)
+	Local $bMouseMiddle = _IsPressed(0x04)
 
-	$lastLeft = $left
-	$lastRight = $right
-EndFunc   ;==>CaptureMouse
+	; 获取录制精度设置
+	Local $sMoveMode = GUICtrlRead($g_hCmbMoveMode)
+	Local $nThreshold = Number(GUICtrlRead($g_hInputThreshold))
+	Local $nInterval = Number(GUICtrlRead($g_hInputInterval))
+	If $nThreshold < 1 Then $nThreshold = 1
+	If $nInterval < 10 Then $nInterval = 10
 
-Func CaptureKeyboard()
-	If Not $bRecording Then Return
-	Static $aHex[256]
-	If $aHex[0] = "" Then
-		For $i = 0 To 255
-			$aHex[$i] = Hex($i, 2)
-		Next
-	EndIf
-	For $i = 1 To 255
-		Local $pressed = _IsPressed($aHex[$i])
-		If $pressed And Not $lastKey[$i] Then AddAction("key_down", $i, 0)
-		If Not $pressed And $lastKey[$i] Then AddAction("key_up", $i, 0)
-		$lastKey[$i] = $pressed
-	Next
-EndFunc   ;==>CaptureKeyboard
-
-Func AddAction($sType, $x, $y)
-	Local $time = TimerDiff($nStartTime)
-	Local $n = UBound($aActions)
-	ReDim $aActions[$n + 1][5]
-	$aActions[$n][0] = $time
-	$aActions[$n][1] = $sType
-	$aActions[$n][2] = $x
-	$aActions[$n][3] = $y
-
-	; 第5列：存储值（语言无关）
-	Local $sLabelStored = ""
-	Switch $sType
-		Case "key_down", "key_up"
-			$sLabelStored = _VKToName($x)
-		Case "left_down", "left_up"
-			$sLabelStored = "LButton"
-		Case "right_down", "right_up"
-			$sLabelStored = "RButton"
-		Case "middle_down", "middle_up"
-			$sLabelStored = "MButton"
-		Case "delay"
-			$sLabelStored = $x & "ms"
-		Case "move"
-			$sLabelStored = "" ; 可留空
-	EndSwitch
-	$aActions[$n][4] = $sLabelStored
-
-	; 列2：动作类型（本地化）
-	Local $sDispType = ""
-	Switch $sType
-		Case "move"
-			$sDispType = GetLangText("ActionMove")
-		Case "left_down"
-			$sDispType = GetLangText("ActionLBtnDown")
-		Case "left_up"
-			$sDispType = GetLangText("ActionLBtnUp")
-		Case "right_down"
-			$sDispType = GetLangText("ActionRBtnDown")
-		Case "right_up"
-			$sDispType = GetLangText("ActionRBtnUp")
-		Case "key_down"
-			$sDispType = GetLangText("ActionKeyDown")
-		Case "key_up"
-			$sDispType = GetLangText("ActionKeyUp")
-		Case "delay"
-			$sDispType = GetLangText("ActionDelay")
-	EndSwitch
-
-	Local $sLabelDisp = _ToDisplayLabel($sType, $sLabelStored)
-
-	GUICtrlCreateListViewItem( _
-			Round($time, 0) & "|" & _
-			$sDispType & "|" & _
-			$x & "|" & _
-			$y & "|" & _
-			$sLabelDisp, _
-			$List _
-			)
-
-	_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusActionCount") & ($n + 1), 1)
-EndFunc   ;==>AddAction
-
-Func InsertDelay()
-	Local $iSel = _GUICtrlListView_GetSelectedIndices($List)
-	If $iSel = "" Or $iSel = -1 Then
-		MsgBox(48, GetLangText("MsgNoActions"), GetLangText("MsgSelectRow"))
-		Return
-	EndIf
-	Local $index = Number($iSel)
-	Local $sDelay = InputBox(GetLangText("DlgDelayTitle"), GetLangText("DlgDelayPrompt"), "1000")
-	If @error Then Return
-	Local $iDelay = Number($sDelay)
-	If $iDelay < 1 Then $iDelay = 1000
-
-	Local $newIndex = $index + 1
-	_ArrayInsert($aActions, $newIndex)
-	ReDim $aActions[UBound($aActions)][5]
-
-	If $newIndex > 0 Then
-		$aActions[$newIndex][0] = $aActions[$newIndex - 1][0] + 1
-	Else
-		$aActions[$newIndex][0] = 0
-	EndIf
-	$aActions[$newIndex][1] = "delay"
-	$aActions[$newIndex][2] = $iDelay
-	$aActions[$newIndex][3] = 0
-	$aActions[$newIndex][4] = $iDelay & "ms"
-
-	Local $hListView = GUICtrlGetHandle($List)
-	Local $dispTime = Round($aActions[$newIndex][0], 0)
-	Local $sDispType = GetLangText("ActionDelay")
-	Local $sLabelDisp = _ToDisplayLabel("delay", $aActions[$newIndex][4])
-
-	Local $idx = _GUICtrlListView_InsertItem($hListView, $dispTime, $newIndex)
-	_GUICtrlListView_AddSubItem($hListView, $idx, $sDispType, 1)
-	_GUICtrlListView_AddSubItem($hListView, $idx, $iDelay, 2)
-	_GUICtrlListView_AddSubItem($hListView, $idx, "0", 3)
-	_GUICtrlListView_AddSubItem($hListView, $idx, $sLabelDisp, 4)
-
-	_GUICtrlListView_SetItemSelected($List, $newIndex, True, True)
-	_GUICtrlListView_EnsureVisible($List, $newIndex)
-
-	Local $cnt = UBound($aActions)
-	_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusActionCount") & $cnt, 1)
-EndFunc   ;==>InsertDelay
-
-Func DeleteSelectedItem()
-	Local $iSel = _GUICtrlListView_GetSelectedIndices($List)
-	If $iSel = "" Or $iSel = -1 Then Return
-	Local $index = Number($iSel)
-	_ArrayDelete($aActions, $index)
-	_GUICtrlListView_DeleteItem($List, $index)
-
-	Local $count = UBound($aActions)
-	If $index >= $count Then $index = $count - 1
-	If $index >= 0 Then
-		_GUICtrlListView_SetItemSelected($List, $index, True, True)
-		_GUICtrlListView_EnsureVisible($List, $index)
-	EndIf
-	_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusDeleted") & $count & GetLangText("StatusStopRecord2"), 0)
-	_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusActionCount") & $count, 1)
-EndFunc   ;==>DeleteSelectedItem
-
-Func MoveSelectedItem($direction)
-	Local $iSel = _GUICtrlListView_GetSelectedIndices($List)
-	If $iSel = "" Or $iSel = -1 Then Return
-	Local $index = Number($iSel)
-	Local $newIndex = $index + $direction
-	If $newIndex < 0 Or $newIndex >= UBound($aActions) Then Return
-
-	; 交换两行（如果 _ArraySwap 对 2D 不可靠，可替换为手动交换）
-	_ArraySwap($aActions, $index, $newIndex)
-
-	_GUICtrlListView_DeleteAllItems($List)
-	For $i = 0 To UBound($aActions) - 1
-		Local $t = Round($aActions[$i][0], 0)
-		Local $sType = $aActions[$i][1]
-		Local $sDispType = ""
-		Switch $sType
-			Case "move"
-				$sDispType = GetLangText("ActionMove")
-			Case "left_down"
-				$sDispType = GetLangText("ActionLBtnDown")
-			Case "left_up"
-				$sDispType = GetLangText("ActionLBtnUp")
-			Case "right_down"
-				$sDispType = GetLangText("ActionRBtnDown")
-			Case "right_up"
-				$sDispType = GetLangText("ActionRBtnUp")
-			Case "key_down"
-				$sDispType = GetLangText("ActionKeyDown")
-			Case "key_up"
-				$sDispType = GetLangText("ActionKeyUp")
-			Case "delay"
-				$sDispType = GetLangText("ActionDelay")
-		EndSwitch
-		Local $sLabelDisp = _ToDisplayLabel($sType, $aActions[$i][4])
-		GUICtrlCreateListViewItem( _
-				$t & "|" & _
-				$sDispType & "|" & _
-				$aActions[$i][2] & "|" & _
-				$aActions[$i][3] & "|" & _
-				$sLabelDisp, _
-				$List _
-				)
-	Next
-	_GUICtrlListView_SetItemSelected($List, $newIndex, True, True)
-	_GUICtrlListView_EnsureVisible($List, $newIndex)
-	_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusMoved") & ($newIndex + 1) & GetLangText("StatusStopRecord2"), 0)
-EndFunc   ;==>MoveSelectedItem
-
-Func SwitchToEnglish()
-	DllCall("user32.dll", "long", "LoadKeyboardLayout", "str", "00000409", "int", 1)
-EndFunc   ;==>SwitchToEnglish
-
-; 播放（可中止）
-Func PlayMacro()
-	If $g_bPlaying Then Return
-	If UBound($aActions) = 0 Then
-		MsgBox(16, GetLangText("MsgNoActions"), GetLangText("MsgNoActionsText"))
-		Return
-	EndIf
-
-	SwitchToEnglish()
-
-	Local $loop = Number(GUICtrlRead($inputLoop))
-	If $loop < 1 Then $loop = 1
-
-	$g_bAbort = False
-	$g_bPlaying = True
-
-	; 播放期：绑定 ESC 中止
-	HotKeySet("{ESC}", "_AbortPlay")
-
-	; 播放期禁用按钮，避免重入/误触
-	GUICtrlSetState($btnRecord, $GUI_DISABLE)
-	GUICtrlSetState($btnStop, $GUI_DISABLE)
-	GUICtrlSetState($btnPlay, $GUI_DISABLE)
-	GUICtrlSetState($btnSave, $GUI_DISABLE)
-	GUICtrlSetState($btnLoad, $GUI_DISABLE)
-	GUICtrlSetState($btnLang, $GUI_DISABLE)
-	GUICtrlSetState($btnInsertDelay, $GUI_DISABLE)
-	GUICtrlSetState($chkRecordMove, $GUI_DISABLE)
-
-	_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusPlaying"), 0)
-	MsgBox(64, GetLangText("MsgStartPlay"), GetLangText("MsgStartPlayText"))
-
-	Local $aborted = False
-
-	For $k = 1 To $loop
-		Local $start = TimerInit()
-
-		For $i = 0 To UBound($aActions) - 1
-			If $g_bAbort Or _IsPressed("1B") Then
-				$aborted = True
-				ExitLoop 2
-			EndIf
-
-			Local $time = $aActions[$i][0]
-			Local $type = $aActions[$i][1]
-			Local $x = $aActions[$i][2]
-			Local $y = $aActions[$i][3]
-
-			Local $wait = $time - TimerDiff($start)
-			If $wait > 0 Then
-				If Not _SleepAbortable($wait) Then
-					$aborted = True
-					ExitLoop 2
+	; 检测鼠标移动（仅当启用录制鼠标移动时）
+	If GUICtrlRead($g_hChkRecordMouseMove) = $GUI_CHECKED Then
+		If $nCurrentX <> $nLastX Or $nCurrentY <> $nLastY Then
+			Local $bRecordMove = False
+			If $sMoveMode = "距离阈值" Then
+				Local $nDistance = Sqrt(($nCurrentX - $nLastX) ^ 2 + ($nCurrentY - $nLastY) ^ 2)
+				If $nDistance >= $nThreshold Then $bRecordMove = True
+			Else ; 时间间隔模式
+				Static $nLastMoveTime = TimerInit()
+				If TimerDiff($nLastMoveTime) >= $nInterval Then
+					$bRecordMove = True
+					$nLastMoveTime = TimerInit()
 				EndIf
 			EndIf
 
-			If $g_bAbort Or _IsPressed("1B") Then
-				$aborted = True
-				ExitLoop 2
+			If $bRecordMove Then
+				Local $nDelay = Round(TimerDiff($g_nLastTime))
+				_AddAction("鼠标移动", $nCurrentX, $nCurrentY, 0, 0, $nDelay)
+				$g_nLastTime = TimerInit()
+				$nLastX = $nCurrentX
+				$nLastY = $nCurrentY
 			EndIf
+		EndIf
+	EndIf
 
-			Switch $type
-				Case "move", "移动鼠标"
-					MouseMove($x, $y, 0)
+	; 检测鼠标按键（根据用户选择）
+	Local $sMouseButtons = GUICtrlRead($g_hCmbMouseButtons)
+	If $sMouseButtons = "左键" Or $sMouseButtons = "所有" Then
+		If $bMouseLeft <> $nLastMouseLeft Then
+			Local $nDelay = Round(TimerDiff($g_nLastTime))
+			_AddAction("鼠标按键", $nCurrentX, $nCurrentY, 0x01, $bMouseLeft ? "按下" : "释放", $nDelay)
+			$g_nLastTime = TimerInit()
+			$nLastMouseLeft = $bMouseLeft
+		EndIf
+	EndIf
+	If $sMouseButtons = "右键" Or $sMouseButtons = "所有" Then
+		If $bMouseRight <> $nLastMouseRight Then
+			Local $nDelay = Round(TimerDiff($g_nLastTime))
+			_AddAction("鼠标按键", $nCurrentX, $nCurrentY, 0x02, $bMouseRight ? "按下" : "释放", $nDelay)
+			$g_nLastTime = TimerInit()
+			$nLastMouseRight = $bMouseRight
+		EndIf
+	EndIf
+	If $sMouseButtons = "中键" Or $sMouseButtons = "所有" Then
+		If $bMouseMiddle <> $nLastMouseMiddle Then
+			Local $nDelay = Round(TimerDiff($g_nLastTime))
+			_AddAction("鼠标按键", $nCurrentX, $nCurrentY, 0x04, $bMouseMiddle ? "按下" : "释放", $nDelay)
+			$g_nLastTime = TimerInit()
+			$nLastMouseMiddle = $bMouseMiddle
+		EndIf
+	EndIf
 
-				Case "left_down", "左键按下"
-					MouseMove($x, $y, 0)
-					MouseDown("left")
+	; 检测键盘按键（如果启用）
+	If GUICtrlRead($g_hChkRecordKeyboard) = $GUI_CHECKED Then
+		For $i = 0 To UBound($aKeysToMonitor) - 1
+			Local $vKey = $aKeysToMonitor[$i]
+			Local $bPressed = _IsPressed(Hex($vKey, 2))
+			If $bPressed <> $aLastKeyState[$vKey] Then
+				Local $nDelay = Round(TimerDiff($g_nLastTime))
+				_AddAction("键盘按键", 0, 0, $vKey, $bPressed ? "按下" : "释放", $nDelay)
+				$g_nLastTime = TimerInit()
+				$aLastKeyState[$vKey] = $bPressed
+			EndIf
+		Next
+	EndIf
+EndFunc   ;==>CaptureEvents
 
-				Case "left_up", "左键松开"
-					MouseMove($x, $y, 0)
-					MouseUp("left")
+; 添加动作到数组
+Func _AddAction($sType, $nParam1, $nParam2, $nKeyCode, $sState, $nDelay)
+	Local $nCount = UBound($g_aActions)
+	ReDim $g_aActions[$nCount + 1][6]
+	$g_aActions[$nCount][0] = $sType
+	$g_aActions[$nCount][1] = $nParam1
+	$g_aActions[$nCount][2] = $nParam2
+	$g_aActions[$nCount][3] = $nKeyCode
+	$g_aActions[$nCount][4] = $sState
+	$g_aActions[$nCount][5] = $nDelay
 
-				Case "right_down", "右键按下"
-					MouseMove($x, $y, 0)
-					MouseDown("right")
+	; 添加到ListView
+	Local $sDisplayKey = ""
+	If $sType = "键盘按键" Then
+		$sDisplayKey = $aKeyNames[$nKeyCode]
+		If $sDisplayKey = "" Then $sDisplayKey = "0x" & Hex($nKeyCode, 2)
+	EndIf
+	GUICtrlCreateListViewItem($nCount & "|" & $sType & "|" & $nParam1 & "|" & $nParam2 & "|" & $sDisplayKey & "|" & $sState & "|" & $nDelay, $g_hListView)
 
-				Case "right_up", "右键松开"
-					MouseMove($x, $y, 0)
-					MouseUp("right")
+	; 滚动到最新项
+	GUICtrlSendMsg($g_hListView, 0x1013, $nCount, 0) ; LVM_ENSUREVISIBLE
 
-				Case "delay"
-					If Not _SleepAbortable($x) Then
-						$aborted = True
-						ExitLoop 2
+	UpdateStatus("正在录制... 动作数: " & ($nCount + 1), True)
+EndFunc   ;==>_AddAction
+
+; 播放动作
+Func PlayActions()
+	If $g_bIsRecording Or $g_bIsPlaying Then Return
+	Local $nCount = UBound($g_aActions)
+	If $nCount = 0 Then
+		MsgBox(48, "提示", "没有录制的动作,请先录制!")
+		Return
+	EndIf
+
+	; 回放前切换到英文输入法并保存原状态
+	$g_hOriginalHKL_Play = _SetEnglishKeyboard()
+
+	$g_bIsPlaying = True
+	$g_nLoopCount = GUICtrlRead($g_hInputLoopCount)
+	Local $bInfiniteLoop = GUICtrlRead($g_hCheckLoop) = $GUI_CHECKED
+	If $bInfiniteLoop Then $g_nLoopCount = 999999  ; 无限循环设为超大值
+	Local $fSpeed = Number(GUICtrlRead($g_hInputSpeed))
+	If $fSpeed <= 0 Or $fSpeed > 10 Then $fSpeed = 1.0
+	Local $sPlayMode = GUICtrlRead($g_hCmbRunMode)
+
+	; 记录原始窗口状态
+	Local $iOriginalState = WinGetState($g_hGUI)
+	Local $bNeedRestore = False
+
+	; 执行窗口行为（隐藏/最小化）
+	Switch $sPlayMode
+		Case "隐藏"
+			GUISetState(@SW_HIDE, $g_hGUI)
+			$bNeedRestore = True
+		Case "最小化"
+			GUISetState(@SW_MINIMIZE, $g_hGUI)
+			$bNeedRestore = True
+		Case "保持前台"
+			$bNeedRestore = False
+	EndSwitch
+
+	UpdateStatus("正在回放...", False)
+	For $nLoop = 1 To $g_nLoopCount
+		If Not $g_bIsPlaying Then ExitLoop  ; 检测到停止指令则退出循环
+		For $i = 0 To $nCount - 1
+			If Not $g_bIsPlaying Then ExitLoop
+			Local $sType = $g_aActions[$i][0]
+			Local $nParam1 = $g_aActions[$i][1]
+			Local $nParam2 = $g_aActions[$i][2]
+			Local $nKeyCode = $g_aActions[$i][3]
+			Local $sState = $g_aActions[$i][4]
+			Local $nDelay = $g_aActions[$i][5]
+
+			If $nDelay > 0 Then Sleep($nDelay / $fSpeed)
+			Switch $sType
+				Case "鼠标移动"
+					MouseMove($nParam1, $nParam2, 0)
+				Case "鼠标按键"
+					MouseMove($nParam1, $nParam2, 0)
+					Switch $nKeyCode
+						Case 0x01
+							If $sState = "按下" Then
+								MouseDown("left")
+							Else
+								MouseUp("left")
+							EndIf
+						Case 0x02
+							If $sState = "按下" Then
+								MouseDown("right")
+							Else
+								MouseUp("right")
+							EndIf
+						Case 0x04
+							If $sState = "按下" Then
+								MouseDown("middle")
+							Else
+								MouseUp("middle")
+							EndIf
+					EndSwitch
+				Case "键盘按键"
+					If $sState = "按下" Then
+						_KeyDown($nKeyCode)
+					Else
+						_KeyUp($nKeyCode)
 					EndIf
-
-				Case "key_down", "按键按下"
-					DllCall("user32.dll", "none", "keybd_event", "byte", $x, "byte", 0, "dword", 0, "ulong_ptr", 0)
-
-				Case "key_up", "按键松开"
-					DllCall("user32.dll", "none", "keybd_event", "byte", $x, "byte", 0, "dword", 2, "ulong_ptr", 0)
+				Case "延迟"
+					Sleep($nDelay / $fSpeed)  ; 支持延迟动作的速度缩放
 			EndSwitch
 		Next
 	Next
 
-	; 统一收尾
-	_ReleaseSafety()
-	HotKeySet("{ESC}") ; 解除 ESC
-	GUICtrlSetState($btnRecord, $GUI_ENABLE)
-	GUICtrlSetState($btnStop, $GUI_ENABLE)
-	GUICtrlSetState($btnPlay, $GUI_ENABLE)
-	GUICtrlSetState($btnSave, $GUI_ENABLE)
-	GUICtrlSetState($btnLoad, $GUI_ENABLE)
-	GUICtrlSetState($btnLang, $GUI_ENABLE)
-	GUICtrlSetState($btnInsertDelay, $GUI_ENABLE)
-	GUICtrlSetState($chkRecordMove, $GUI_ENABLE)
-
-	If $aborted Then
-		_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusPlayStopped"), 0)
-		MsgBox(64, GetLangText("MsgPlayStopped"), GetLangText("MsgPlayStoppedText"))
-	Else
-		_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusPlayComplete"), 0)
-		MsgBox(64, GetLangText("MsgPlayComplete"), GetLangText("MsgPlayCompleteText"))
+	; 恢复窗口（如果需要）
+	If $bNeedRestore Then
+		If BitAND($iOriginalState, 2) Then  ; 原本是激活状态
+			GUISetState(@SW_SHOW, $g_hGUI)
+		Else
+			GUISetState(@SW_SHOW, $g_hGUI)
+		EndIf
 	EndIf
 
-	$g_bPlaying = False
-EndFunc   ;==>PlayMacro
+	; 回放结束后恢复原输入法
+	_RestoreKeyboardLayout($g_hOriginalHKL_Play)
+;~ 	$g_hOriginalHKL_Play = 0
 
-; 保存为 TAB 分隔 5 列；每条记录 1 行，更稳健
-Func SaveMacro()
-	Local $file = FileSaveDialog(GetLangText("DlgSaveTitle"), "", "Macro (*.macro)", 2)
+	$g_bIsPlaying = False
+	UpdateStatus("回放完成", False)
+	MsgBox(0,"回放完成","成功执行所有回放动作！")
+EndFunc   ;==>PlayActions
+
+; 模拟按键按下（使用WinAPI）
+Func _KeyDown($vKey)
+	DllCall("user32.dll", "int", "keybd_event", "byte", $vKey, "byte", 0, "int", 0, "int", 0)
+EndFunc   ;==>_KeyDown
+
+Func _KeyUp($vKey)
+	DllCall("user32.dll", "int", "keybd_event", "byte", $vKey, "byte", 0, "int", 2, "int", 0) ; KEYEVENTF_KEYUP = 2
+EndFunc   ;==>_KeyUp
+
+; 停止回放
+Func StopPlayback()
+	If $g_bIsPlaying Then
+		$g_bIsPlaying = False
+		; 手动停止时立即恢复界面
+		GUISetState(@SW_SHOW, $g_hGUI)
+		_RestoreKeyboardLayout($g_hOriginalHKL_Play)
+		$g_hOriginalHKL_Play = 0
+		UpdateStatus("回放已停止", False)
+	EndIf
+EndFunc   ;==>StopPlayback
+
+; 保存动作到文件
+Func SaveActions()
+	Local $nCount = UBound($g_aActions)
+	If $nCount = 0 Then
+		MsgBox(48, "提示", "没有可保存的动作!")
+		Return
+	EndIf
+
+	Local $sFile = FileSaveDialog("保存动作", @ScriptDir, "文本文件 (*.txt)|所有文件 (*.*)", 18, "actions.txt")
 	If @error Then Return
-	Local $h = FileOpen($file, 2)
-	If $h = -1 Then Return
-	For $i = 0 To UBound($aActions) - 1
-		Local $line = _
-				$aActions[$i][0] & @TAB & _
-				$aActions[$i][1] & @TAB & _
-				$aActions[$i][2] & @TAB & _
-				$aActions[$i][3] & @TAB & _
-				$aActions[$i][4]
-		FileWriteLine($h, $line)
+
+	Local $hFile = FileOpen($sFile, 2 + 256) ; 覆盖 + UTF8
+	If $hFile = -1 Then
+		MsgBox(16, "错误", "无法创建文件!")
+		Return
+	EndIf
+
+	FileWriteLine($hFile, "# AutoIt 鼠标键盘录制器 v3.1 - 动作记录文件")
+	FileWriteLine($hFile, "# 格式: 类型|参数1|参数2|按键码|按键状态|延迟(ms)")
+	FileWriteLine($hFile, "# 创建时间: " & @YEAR & "-" & @MON & "-" & @MDAY & " " & @HOUR & ":" & @MIN & ":" & @SEC)
+	FileWriteLine($hFile, "# 屏幕分辨率: " & @DesktopWidth & "x" & @DesktopHeight)
+	FileWriteLine($hFile, "")
+
+	For $i = 0 To $nCount - 1
+		FileWriteLine($hFile, $g_aActions[$i][0] & "|" & $g_aActions[$i][1] & "|" & $g_aActions[$i][2] & "|" & $g_aActions[$i][3] & "|" & $g_aActions[$i][4] & "|" & $g_aActions[$i][5])
 	Next
-	FileClose($h)
-	_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusSaved") & $file, 0)
-EndFunc   ;==>SaveMacro
 
-; 加载：优先解析 TAB 分隔；若字段数不足，再尝试按 "\n" 字面分隔（兼容旧版）
-Func LoadMacro()
-	Local $file = FileOpenDialog(GetLangText("DlgLoadTitle"), "", "Macro (*.macro)")
+	FileClose($hFile)
+	MsgBox(64, "成功", "已保存 " & $nCount & " 个动作到:" & @CRLF & $sFile)
+EndFunc   ;==>SaveActions
+
+; 从文件加载动作
+Func LoadActions()
+	Local $sFile = FileOpenDialog("加载动作", @ScriptDir, "文本文件 (*.txt)|所有文件 (*.*)", 1)
 	If @error Then Return
-	Local $lines
-	_FileReadToArray($file, $lines)
-	ReDim $aActions[0][5]
-	_GUICtrlListView_DeleteAllItems($List)
 
-	For $i = 1 To $lines[0]
-		Local $p = StringSplit($lines[$i], @TAB, 2)
-		If UBound($p) < 4 Then
-			; 兼容旧格式：尝试用 "\n" 文本分隔
-			Local $p2 = StringSplit($lines[$i], "\n", 2)
-			If UBound($p2) >= 4 Then
-				$p = $p2
-			Else
-				ContinueLoop
-			EndIf
+	Local $hFile = FileOpen($sFile, 256) ; UTF8
+	If $hFile = -1 Then
+		MsgBox(16, "错误", "无法打开文件!")
+		Return
+	EndIf
+
+	; 清空现有动作
+	ReDim $g_aActions[0][6]
+	GUICtrlSendMsg($g_hListView, 0x1009, 0, 0) ; LVM_DELETEALLITEMS
+
+	Local $nCount = 0
+	While 1
+		Local $sLine = FileReadLine($hFile)
+		If @error = -1 Then ExitLoop
+
+		; 跳过注释和空行
+		If StringLeft($sLine, 1) = "#" Or StringStripWS($sLine, 8) = "" Then ContinueLoop
+
+		; 解析动作（兼容旧版本）
+		Local $aParts = StringSplit($sLine, "|")
+		If $aParts[0] >= 6 Then
+			ReDim $g_aActions[$nCount + 1][6]
+			$g_aActions[$nCount][0] = $aParts[1]
+			$g_aActions[$nCount][1] = Number($aParts[2])
+			$g_aActions[$nCount][2] = Number($aParts[3])
+			$g_aActions[$nCount][3] = Number($aParts[4])
+			$g_aActions[$nCount][4] = $aParts[5]
+			$g_aActions[$nCount][5] = Number($aParts[6])
+			$nCount += 1
 		EndIf
+	WEnd
 
-		Local $n = UBound($aActions)
-		ReDim $aActions[$n + 1][5]
+	FileClose($hFile)
 
-		$aActions[$n][0] = Number($p[0])
-		$aActions[$n][1] = $p[1]
-		$aActions[$n][2] = $p[2]
-		$aActions[$n][3] = $p[3]
-		If UBound($p) >= 5 Then
-			$aActions[$n][4] = $p[4]
-		Else
-			; 旧格式补写
-			Switch $aActions[$n][1]
-				Case "key_down", "key_up"
-					$aActions[$n][4] = _VKToName($aActions[$n][2])
-				Case "left_down", "left_up"
-					$aActions[$n][4] = "LButton"
-				Case "right_down", "right_up"
-					$aActions[$n][4] = "RButton"
-				Case "middle_down", "middle_up"
-					$aActions[$n][4] = "MButton"
-				Case "delay"
-					$aActions[$n][4] = $aActions[$n][2] & "ms"
-				Case Else
-					$aActions[$n][4] = ""
-			EndSwitch
+	RefreshListView()
+	UpdateStatus("加载完成", False)
+	MsgBox(64, "成功", "已加载 " & $nCount & " 个动作!")
+EndFunc   ;==>LoadActions
+
+; 清空列表
+Func ClearActions()
+	If MsgBox(292, "确认", "确定要清空所有动作吗?") = 6 Then
+		ReDim $g_aActions[0][6]
+		GUICtrlSendMsg($g_hListView, 0x1009, 0, 0)
+		UpdateStatus("列表已清空", False)
+		UpdateButtonStates()
+	EndIf
+EndFunc   ;==>ClearActions
+
+; 上移动作
+Func MoveActionUp()
+	Local $nSelectedIndex = _GUICtrlListView_GetSelectedIndices($g_hListView)
+	If $nSelectedIndex = "" Or $nSelectedIndex = 0 Then Return
+
+	Local $nIndex = Number($nSelectedIndex)
+	Local $nCount = UBound($g_aActions)
+
+	; 交换数组元素
+	Local $aTemp = $g_aActions[$nIndex]
+	$g_aActions[$nIndex] = $g_aActions[$nIndex - 1]
+	$g_aActions[$nIndex - 1] = $aTemp
+
+	RefreshListView()
+	_GUICtrlListView_SetItemSelected($g_hListView, $nIndex - 1) ; 选中移动后的项
+EndFunc   ;==>MoveActionUp
+
+; 下移动作
+Func MoveActionDown()
+	Local $nSelectedIndex = _GUICtrlListView_GetSelectedIndices($g_hListView)
+	If $nSelectedIndex = "" Then Return
+
+	Local $nIndex = Number($nSelectedIndex)
+	Local $nCount = UBound($g_aActions)
+
+	If $nIndex >= $nCount - 1 Then Return
+
+	; 交换数组元素
+	Local $aTemp = $g_aActions[$nIndex]
+	$g_aActions[$nIndex] = $g_aActions[$nIndex + 1]
+	$g_aActions[$nIndex + 1] = $aTemp
+
+	RefreshListView()
+	_GUICtrlListView_SetItemSelected($g_hListView, $nIndex + 1)
+EndFunc   ;==>MoveActionDown
+
+; 删除动作
+Func DeleteAction()
+	Local $nSelectedIndex = _GUICtrlListView_GetSelectedIndices($g_hListView)
+	If $nSelectedIndex = "" Then
+		MsgBox(48, "提示", "请先选择要删除的动作!")
+		Return
+	EndIf
+
+	Local $nIndex = Number($nSelectedIndex)
+
+	If MsgBox(292, "确认", "确定要删除第 " & ($nIndex + 1) & " 个动作吗?") = 6 Then
+		Local $nCount = UBound($g_aActions)
+
+		; 删除数组元素：从 $nIndex 开始，将后面的元素向前移动
+		For $i = $nIndex To $nCount - 2
+			For $j = 0 To 5
+				$g_aActions[$i][$j] = $g_aActions[$i + 1][$j]
+			Next
+		Next
+
+		ReDim $g_aActions[$nCount - 1][6]
+
+		RefreshListView()
+		; 尝试选中下一项，如果删除的是最后一项则选中前一项
+		If $nIndex < $nCount - 1 Then
+			_GUICtrlListView_SetItemSelected($g_hListView, $nIndex)
+		ElseIf $nCount > 1 Then
+			_GUICtrlListView_SetItemSelected($g_hListView, $nIndex - 1)
 		EndIf
+		UpdateStatus("已删除动作", False)
+		UpdateButtonStates()
+	EndIf
+EndFunc   ;==>DeleteAction
 
-		Local $sDispType = ""
-		Switch $aActions[$n][1]
-			Case "move"
-				$sDispType = GetLangText("ActionMove")
-			Case "left_down"
-				$sDispType = GetLangText("ActionLBtnDown")
-			Case "left_up"
-				$sDispType = GetLangText("ActionLBtnUp")
-			Case "right_down"
-				$sDispType = GetLangText("ActionRBtnDown")
-			Case "right_up"
-				$sDispType = GetLangText("ActionRBtnUp")
-			Case "key_down"
-				$sDispType = GetLangText("ActionKeyDown")
-			Case "key_up"
-				$sDispType = GetLangText("ActionKeyUp")
-			Case "delay"
-				$sDispType = GetLangText("ActionDelay")
-			Case Else
-				$sDispType = $aActions[$n][1]
+; 修改延迟时间
+Func EditActionDelay()
+	Local $nSelectedIndex = _GUICtrlListView_GetSelectedIndices($g_hListView)
+	If $nSelectedIndex = "" Then
+		MsgBox(48, "提示", "请先选择要修改的动作!")
+		Return
+	EndIf
+
+	Local $nIndex = Number($nSelectedIndex)
+	Local $nCurrentDelay = $g_aActions[$nIndex][5]
+
+	Local $hEditGUI = GUICreate("修改延迟时间", 350, 200, -1, -1, -1, $WS_EX_TOPMOST)
+	GUISetFont(10, 400, 0, "Microsoft YaHei")
+
+	GUICtrlCreateLabel("当前延迟: " & $nCurrentDelay & " ms", 20, 20, 310, 25)
+	GUICtrlSetFont(-1, 10, 600)
+
+	GUICtrlCreateLabel("新延迟 (毫秒, 0-60000):", 20, 60, 180, 25)
+	Local $hInputDelay = GUICtrlCreateInput($nCurrentDelay, 200, 58, 100, 25, $ES_NUMBER)
+	GUICtrlSetLimit(-1, 5)
+	GUICtrlSetState(-1, $GUI_FOCUS)
+
+	Local $btnOK = GUICtrlCreateButton("确定", 60, 110, 100, 35)
+	GUICtrlSetBkColor(-1, 0x90EE90)
+	Local $btnCancel = GUICtrlCreateButton("取消", 180, 110, 100, 35)
+	GUICtrlSetBkColor(-1, 0xFFB6C1)
+
+	GUISetState(@SW_SHOW)
+
+	While 1
+		Local $nMsg = GUIGetMsg()
+		Switch $nMsg
+			Case $GUI_EVENT_CLOSE, $btnCancel
+				GUIDelete($hEditGUI)
+				Return
+			Case $btnOK
+				Local $nNewDelay = Number(GUICtrlRead($hInputDelay))
+				If $nNewDelay < 0 Or $nNewDelay > 60000 Then
+					MsgBox(48, "错误", "延迟必须在0-60000之间!")
+				Else
+					$g_aActions[$nIndex][5] = $nNewDelay
+					RefreshListView()
+					_GUICtrlListView_SetItemSelected($g_hListView, $nIndex)
+					UpdateStatus("延迟已更新", False)
+					GUIDelete($hEditGUI)
+					Return
+				EndIf
 		EndSwitch
+	WEnd
+EndFunc   ;==>EditActionDelay
 
-		Local $sLabelDisp = _ToDisplayLabel($aActions[$n][1], $aActions[$n][4])
+; 插入延迟动作
+Func InsertDelay()
+	Local $nSelectedIndex = _GUICtrlListView_GetSelectedIndices($g_hListView)
+	If $nSelectedIndex = "" Then
+		MsgBox(48, "提示", "请先选择一个插入位置!")
+		Return
+	EndIf
 
-		GUICtrlCreateListViewItem( _
-				Round($aActions[$n][0], 0) & "|" & _
-				$sDispType & "|" & _
-				$aActions[$n][2] & "|" & _
-				$aActions[$n][3] & "|" & _
-				$sLabelDisp, _
-				$List _
-				)
+	Local $nIndex = Number($nSelectedIndex)
+	Local $hEditGUI = GUICreate("插入延迟", 300, 180, -1, -1, -1, $WS_EX_TOPMOST)
+	GUISetFont(10)
+
+	GUICtrlCreateLabel("延迟时间 (毫秒):", 20, 30, 120, 25)
+	Local $hInputDelay = GUICtrlCreateInput("1000", 140, 28, 100, 25, $ES_NUMBER)
+	GUICtrlSetLimit(-1, 5)
+
+	Local $btnOK = GUICtrlCreateButton("确定", 50, 90, 80, 35)
+	Local $btnCancel = GUICtrlCreateButton("取消", 150, 90, 80, 35)
+
+	GUISetState(@SW_SHOW)
+
+	While 1
+		Local $nMsg = GUIGetMsg()
+		Switch $nMsg
+			Case $GUI_EVENT_CLOSE, $btnCancel
+				GUIDelete($hEditGUI)
+				Return
+			Case $btnOK
+				Local $nDelay = Number(GUICtrlRead($hInputDelay))
+				If $nDelay < 0 Or $nDelay > 60000 Then
+					MsgBox(48, "错误", "延迟必须在0-60000之间!")
+				Else
+					; 插入新动作（类型为"延迟"）
+					Local $nCount = UBound($g_aActions)
+					ReDim $g_aActions[$nCount + 1][6]
+
+					; 将 $nIndex 及之后的元素向后移动一位
+					For $i = $nCount To $nIndex + 1 Step -1
+						For $j = 0 To 5
+							$g_aActions[$i][$j] = $g_aActions[$i - 1][$j]
+						Next
+					Next
+
+					; 设置新插入的动作
+					$g_aActions[$nIndex][0] = "延迟"
+					$g_aActions[$nIndex][1] = 0
+					$g_aActions[$nIndex][2] = 0
+					$g_aActions[$nIndex][3] = 0
+					$g_aActions[$nIndex][4] = ""
+					$g_aActions[$nIndex][5] = $nDelay
+
+					RefreshListView()
+					_GUICtrlListView_SetItemSelected($g_hListView, $nIndex)
+					UpdateStatus("已插入延迟", False)
+					GUIDelete($hEditGUI)
+					Return
+				EndIf
+		EndSwitch
+	WEnd
+EndFunc   ;==>InsertDelay
+
+; 刷新ListView
+Func RefreshListView()
+	GUICtrlSendMsg($g_hListView, 0x1009, 0, 0) ; 删除所有项
+
+	Local $nCount = UBound($g_aActions)
+	For $i = 0 To $nCount - 1
+		Local $sDisplayKey = ""
+		If $g_aActions[$i][0] = "键盘按键" Then
+			$sDisplayKey = $aKeyNames[$g_aActions[$i][3]]
+			If $sDisplayKey = "" Then $sDisplayKey = "0x" & Hex($g_aActions[$i][3], 2)
+		EndIf
+		GUICtrlCreateListViewItem($i & "|" & $g_aActions[$i][0] & "|" & $g_aActions[$i][1] & "|" & $g_aActions[$i][2] & "|" & $sDisplayKey & "|" & $g_aActions[$i][4] & "|" & $g_aActions[$i][5], $g_hListView)
 	Next
+	UpdateButtonStates()
+EndFunc   ;==>RefreshListView
 
-	Local $cnt = UBound($aActions)
-	_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusLoaded") & $cnt & GetLangText("StatusStopRecord2"), 0)
-	_GUICtrlStatusBar_SetText($hStatus, GetLangText("StatusActionCount") & $cnt, 1)
-EndFunc   ;==>LoadMacro
+; 获取ListView第一个选中项的索引
+Func _GUICtrlListView_GetSelectedIndices($hListView)
+	Local $nCount = _GUICtrlListView_GetItemCount($hListView)
+	For $i = 0 To $nCount - 1
+		If _GUICtrlListView_GetItemSelected($hListView, $i) Then Return $i
+	Next
+	Return ""
+EndFunc   ;==>_GUICtrlListView_GetSelectedIndices
+
+; 获取ListView项目数
+Func _GUICtrlListView_GetItemCount($hListView)
+	Return GUICtrlSendMsg($hListView, 0x1004, 0, 0) ; LVM_GETITEMCOUNT
+EndFunc   ;==>_GUICtrlListView_GetItemCount
+
+; 检查项目是否选中
+Func _GUICtrlListView_GetItemSelected($hListView, $nIndex)
+	Local $tItem = DllStructCreate("uint Mask;int Item;int SubItem;uint State;uint StateMask;ptr Text;int TextMax;int Image;lparam Param")
+	DllStructSetData($tItem, "Mask", 0x0008) ; LVIF_STATE
+	DllStructSetData($tItem, "Item", $nIndex)
+	DllStructSetData($tItem, "StateMask", 0x0002) ; LVIS_SELECTED
+	GUICtrlSendMsg($hListView, 0x1005, 0, DllStructGetPtr($tItem)) ; LVM_GETITEM
+	Return BitAND(DllStructGetData($tItem, "State"), 0x0002) = 0x0002
+EndFunc   ;==>_GUICtrlListView_GetItemSelected
+
+; 设置项目选中
+Func _GUICtrlListView_SetItemSelected($hListView, $nIndex)
+	Local $tItem = DllStructCreate("uint Mask;int Item;int SubItem;uint State;uint StateMask;ptr Text;int TextMax;int Image;lparam Param")
+	DllStructSetData($tItem, "Mask", 0x0008)
+	DllStructSetData($tItem, "Item", $nIndex)
+	DllStructSetData($tItem, "StateMask", 0x0002)
+	DllStructSetData($tItem, "State", 0x0002) ; LVIS_SELECTED
+	GUICtrlSendMsg($hListView, 0x1006, 0, DllStructGetPtr($tItem)) ; LVM_SETITEM
+EndFunc   ;==>_GUICtrlListView_SetItemSelected
+
+; 设置列宽（辅助函数）
+Func _GUICtrlListView_SetColumnWidth($hListView, $iCol, $iWidth)
+	GUICtrlSendMsg($hListView, $LVM_SETCOLUMNWIDTH, $iCol, $iWidth)
+EndFunc   ;==>_GUICtrlListView_SetColumnWidth
+
+; 更新状态栏
+Func UpdateStatus($sStatus, $bRecording)
+	Local $nCount = UBound($g_aActions)
+	If $bRecording Then
+		GUICtrlSetData($g_hLabelStatus, "状态: " & $sStatus & " | 录制动作数: " & $nCount)
+	Else
+		GUICtrlSetData($g_hLabelStatus, "状态: " & $sStatus & " | 动作数: " & $nCount)
+	EndIf
+EndFunc   ;==>UpdateStatus
+
+; 更新按钮状态
+Func UpdateButtonStates()
+	Local $nCount = UBound($g_aActions)
+
+	If $g_bIsRecording Then
+		GUICtrlSetState($g_btnRecord, $GUI_DISABLE)
+		GUICtrlSetState($g_btnStop, $GUI_ENABLE)
+		GUICtrlSetState($g_btnPlay, $GUI_DISABLE)
+		GUICtrlSetState($g_btnSave, $GUI_DISABLE)
+		GUICtrlSetState($g_btnLoad, $GUI_ENABLE)    ; 录制中也允许加载
+		GUICtrlSetState($g_btnClear, $GUI_DISABLE)
+		; 编辑按钮全部禁用
+		GUICtrlSetState($g_btnMoveUp, $GUI_DISABLE)
+		GUICtrlSetState($g_btnMoveDown, $GUI_DISABLE)
+		GUICtrlSetState($g_btnDelete, $GUI_DISABLE)
+		GUICtrlSetState($g_btnEditDelay, $GUI_DISABLE)
+		GUICtrlSetState($g_btnInsertDelay, $GUI_DISABLE)
+	Else
+		GUICtrlSetState($g_btnRecord, $GUI_ENABLE)
+		GUICtrlSetState($g_btnStop, $GUI_DISABLE)
+
+		GUICtrlSetState($g_btnLoad, $GUI_ENABLE)            ; 永远允许加载
+		If $nCount > 0 Then
+			GUICtrlSetState($g_btnPlay, $GUI_ENABLE)
+			GUICtrlSetState($g_btnSave, $GUI_ENABLE)
+			GUICtrlSetState($g_btnClear, $GUI_ENABLE)
+			GUICtrlSetState($g_btnMoveUp, $GUI_ENABLE)
+			GUICtrlSetState($g_btnMoveDown, $GUI_ENABLE)
+			GUICtrlSetState($g_btnDelete, $GUI_ENABLE)
+			GUICtrlSetState($g_btnEditDelay, $GUI_ENABLE)
+			GUICtrlSetState($g_btnInsertDelay, $GUI_ENABLE)
+		Else
+			GUICtrlSetState($g_btnPlay, $GUI_DISABLE)
+			GUICtrlSetState($g_btnSave, $GUI_DISABLE)
+			GUICtrlSetState($g_btnClear, $GUI_DISABLE)
+			GUICtrlSetState($g_btnMoveUp, $GUI_DISABLE)
+			GUICtrlSetState($g_btnMoveDown, $GUI_DISABLE)
+			GUICtrlSetState($g_btnDelete, $GUI_DISABLE)
+			GUICtrlSetState($g_btnEditDelay, $GUI_DISABLE)
+			GUICtrlSetState($g_btnInsertDelay, $GUI_DISABLE)
+		EndIf
+	EndIf
+
+EndFunc   ;==>UpdateButtonStates
+
+; 设置速度预设
+Func SetSpeedPreset($fSpeed)
+	GUICtrlSetData($g_hInputSpeed, StringFormat("%.1f", $fSpeed))
+	Local $nSliderPos = Int(($fSpeed - 0.1) / (3 - 0.1) * 100)
+	GUICtrlSetData($g_hSliderSpeed, $nSliderPos)
+
+	; 更新实时速度预览
+	UpdateSpeedPreview($fSpeed)
+EndFunc   ;==>SetSpeedPreset
+
+; 更新速度预览
+Func UpdateSpeedPreview($fSpeed)
+	; 显示速度提示
+	Local $sSpeedDesc = ""
+	Local $nColor = 0x000080 ; 默认蓝色
+	Local $sPresetName = "自定义"
+
+	Switch $fSpeed
+		Case 0.25
+			$sSpeedDesc = "极慢"
+			$sPresetName = "极慢 0.25x"
+			$nColor = 0x1E90FF ; 道奇蓝
+		Case 0.5
+			$sSpeedDesc = "慢速"
+			$sPresetName = "慢速 0.5x"
+			$nColor = 0x4682B4 ; 钢蓝
+		Case 1.0
+			$sSpeedDesc = "正常"
+			$sPresetName = "正常 1.0x"
+			$nColor = 0x32CD32 ; 酸橙绿
+		Case 1.5
+			$sSpeedDesc = "快速"
+			$sPresetName = "快速 1.5x"
+			$nColor = 0xFFA500 ; 橙色
+		Case 2.0
+			$sSpeedDesc = "极快"
+			$sPresetName = "极快 2.0x"
+			$nColor = 0xFF4500 ; 橙红色
+		Case 3.0
+			$sSpeedDesc = "超快"
+			$sPresetName = "超快 3.0x"
+			$nColor = 0xFF0000 ; 红色
+		Case Else
+			; 自定义速度，根据范围确定描述
+			If $fSpeed < 0.25 Then
+				$sSpeedDesc = "极慢"
+				$nColor = 0x1E90FF
+			ElseIf $fSpeed < 0.75 Then
+				$sSpeedDesc = "慢速"
+				$nColor = 0x4682B4
+			ElseIf $fSpeed < 1.25 Then
+				$sSpeedDesc = "正常"
+				$nColor = 0x32CD32
+			ElseIf $fSpeed < 1.75 Then
+				$sSpeedDesc = "快速"
+				$nColor = 0xFFA500
+			ElseIf $fSpeed < 2.5 Then
+				$sSpeedDesc = "极快"
+				$nColor = 0xFF4500
+			Else
+				$sSpeedDesc = "超快"
+				$nColor = 0xFF0000
+			EndIf
+	EndSwitch
+
+	; 更新速度预设下拉菜单
+	GUICtrlSetData($g_hCmbSpeedPreset, $sPresetName)
+
+	; 更新速度预览标签
+	GUICtrlSetData($g_hLabelSpeedPreview, "当前速度: " & StringFormat("%.1f", $fSpeed) & "x (" & $sSpeedDesc & ")")
+	GUICtrlSetColor($g_hLabelSpeedPreview, $nColor)
+
+	; 在状态栏显示速度信息
+	Local $nCount = UBound($g_aActions)
+	If Not $g_bIsRecording And Not $g_bIsPlaying Then
+		GUICtrlSetData($g_hLabelStatus, "状态: 速度已设为: " & $sSpeedDesc & " (" & $fSpeed & "x) | 动作数: " & $nCount)
+	EndIf
+EndFunc   ;==>UpdateSpeedPreview
+
+; 主函数
+Func Main()
+	CreateGUI()
+	UpdateButtonStates()
+
+	While 1
+		Local $nMsg = GUIGetMsg()
+		Switch $nMsg
+			Case $GUI_EVENT_CLOSE
+				ExitLoop
+			Case $g_btnRecord
+				StartRecording()
+				UpdateButtonStates()
+			Case $g_btnStop
+				StopRecording()
+				UpdateButtonStates()
+			Case $g_btnPlay
+				PlayActions()
+			Case $g_btnSave
+				SaveActions()
+			Case $g_btnLoad
+				LoadActions()
+				UpdateButtonStates()
+			Case $g_btnClear
+				ClearActions()
+				UpdateButtonStates()
+			Case $g_btnMoveUp
+				MoveActionUp()
+			Case $g_btnMoveDown
+				MoveActionDown()
+			Case $g_btnDelete
+				DeleteAction()
+				UpdateButtonStates()
+			Case $g_btnEditDelay
+				EditActionDelay()
+			Case $g_btnInsertDelay
+				InsertDelay()
+			Case $g_hSliderSpeed
+				; 滑块变化时同步输入框和预览
+				Local $nSliderPos = GUICtrlRead($g_hSliderSpeed)
+				Local $fSpeed = 0.1 + ($nSliderPos / 100) * (3 - 0.1)
+				GUICtrlSetData($g_hInputSpeed, StringFormat("%.1f", $fSpeed))
+				UpdateSpeedPreview($fSpeed)
+			Case $g_hBtnSpeedSlow
+				; 设置慢速 (0.5x)
+				SetSpeedPreset(0.5)
+			Case $g_hBtnSpeedNormal
+				; 设置正常速度 (1.0x)
+				SetSpeedPreset(1.0)
+			Case $g_hBtnSpeedFast
+				; 设置快速 (1.5x)
+				SetSpeedPreset(1.5)
+			Case $g_hBtnSpeedVeryFast
+				; 设置极速 (2.0x)
+				SetSpeedPreset(2.0)
+		EndSwitch
+	WEnd
+
+	; 清理热键
+	HotKeySet("{F2}")
+	HotKeySet("{F3}")
+	HotKeySet("{F4}")
+	HotKeySet("{ESC}")
+EndFunc   ;==>Main
+
+; 启动程序
+Main()
