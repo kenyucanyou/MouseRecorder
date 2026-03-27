@@ -1,7 +1,4 @@
 #Region ;**** Directives created by AutoIt3Wrapper_GUI ****
-#AutoIt3Wrapper_Icon=ic_mouse_128_28636.ico
-#EndRegion ;**** Directives created by AutoIt3Wrapper_GUI ****
-#Region ;**** Directives created by AutoIt3Wrapper_GUI ****
 #AutoIt3Wrapper_Icon=..\..\Downloads\ic_mouse_128_28636.ico
 #AutoIt3Wrapper_UseX64=y
 #EndRegion ;**** Directives created by AutoIt3Wrapper_GUI ****
@@ -402,6 +399,10 @@ Func InitLanguageStrings()
 
     $g_aLang_Strings[202][0] = "中键"
     $g_aLang_Strings[202][1] = "Middle"
+
+    ; 滑块速度的提示
+    $g_aLang_Strings[203][0] = "提示: 拖动滑块或点击按钮调整速度"
+    $g_aLang_Strings[203][1] = "Tip: Drag the slider or click the button to adjust the speed."
 EndFunc
 
 ; 获取语言字符串
@@ -416,6 +417,7 @@ EndFunc
 ; 全局变量
 Global $g_bIsRecording = False
 Global $g_bIsPlaying = False
+Global $g_bWasStoppedManually = False ; 标记是否手动停止（用于区分正常完成和手动停止）
 Global $g_aActions[0][6] ; [0]=类型, [1]=参数1, [2]=参数2, [3]=按键码, [4]=按键状态, [5]=延迟
 Global $g_nLastTime = 0
 Global $g_hGUI = 0
@@ -428,7 +430,7 @@ Global $g_hChkKeyboard, $g_hCmbMoveMode, $g_hInputThreshold, $g_hInputInterval
 Global $g_hBtnSpeedSlow, $g_hBtnSpeedNormal, $g_hBtnSpeedFast, $g_hBtnSpeedVeryFast, $g_hLabelSpeedPreview, $g_hCmbSpeedPreset
 Global $g_btnRecord, $g_btnStop, $g_btnPlay, $g_btnSave, $g_btnLoad, $g_btnClear, $g_btnLang
 Global $g_btnMoveUp, $g_btnMoveDown, $g_btnDelete, $g_btnEditDelay, $g_btnInsertDelay
-Global $g_hCmbMouseButtons, $g_hChkRecordKeyboard, $g_hChkRecordMouseMove
+Global $g_hCmbMouseButtons, $g_hChkRecordKeyboard, $g_hChkRecordMouseMove, $g_hLblslider
 ; 输入法相关全局变量
 Global $g_hOriginalHKL_Record = 0 ; 录制前的输入法句柄
 Global $g_hOriginalHKL_Play = 0   ; 回放前的输入法句柄
@@ -439,8 +441,30 @@ Global $g_hLblRunMode, $g_hLblPlayCount, $g_hLblSpeedRate, $g_hLblSlow, $g_hLblF
 Global $g_hGroupRecord, $g_hGroupPlayback, $g_hGroupSpeed, $g_hGroupActions, $g_hGroupEdit
 Global $g_hLblHotKeys, $g_hLblThresholdUnit, $g_hLblIntervalUnit
 
-; 键盘监控列表（常用键的虚拟键码，包含修饰键）
-Global $aKeysToMonitor = [0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x7B, 0x08, 0x09, 0x0D, 0x1B, 0x20, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x5B, 0x5C, 0x5D, 0x10, 0xA0, 0xA1, 0x11, 0xA2, 0xA3, 0x12, 0xA4, 0xA5, 0x14, 0x90, 0x91]
+; 键盘监控列表（常用键的虚拟键码，包含修饰键和标点符号键）
+; 数字键 0-9: 0x30-0x39
+; 字母键 A-Z: 0x41-0x5A
+; 功能键 F1-F12: 0x70-0x7B
+; 标点符号键: 0xBA-0xC0, 0xDB-0xDE, 0xBB, 0xBD
+Global $aKeysToMonitor = [ _
+ 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, _ ; 0-9 (主键盘区)
+ 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, _ ; 0-9 (数字小键盘)
+ 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F, _ ; +, -, *, /, Enter(小键盘), .(小键盘)
+ 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, _ ; A-J
+ 0x4B, 0x4C, 0x4D, 0x4E, 0x4F, 0x50, 0x51, 0x52, 0x53, 0x54, _ ; K-T
+ 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, _ ; U-Z
+ 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x7B, _ ; F1-F12
+ 0x08, 0x09, 0x0D, 0x1B, 0x20, _ ; Backspace, Tab, Enter, Esc, Space
+ 0x25, 0x26, 0x27, 0x28, _ ; 方向键 Left, Up, Right, Down
+ 0x2D, 0x2E, _ ; Insert, Delete
+ 0x5B, 0x5C, 0x5D, _ ; LWin, RWin, Apps
+ 0x10, 0xA0, 0xA1, _ ; Shift, LShift, RShift
+ 0x11, 0xA2, 0xA3, _ ; Ctrl, LCtrl, RCtrl
+ 0x12, 0xA4, 0xA5, _ ; Alt, LAlt, RAlt
+ 0x14, 0x90, 0x91, _ ; CapsLock, NumLock, ScrollLock
+ 0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xC0, _ ; ; = , - . / `
+ 0xDB, 0xDC, 0xDD, 0xDE _ ; [ \ ] '
+]
 
 ; 按键名称映射（用于显示）
 Global $aKeyNames[256]
@@ -470,6 +494,37 @@ $aKeyNames[0xA5] = "RAlt"
 $aKeyNames[0x14] = "CapsLock"
 $aKeyNames[0x90] = "NumLock"
 $aKeyNames[0x91] = "ScrollLock"
+$aKeyNames[0x60] = "Num 0"
+$aKeyNames[0x61] = "Num 1"
+$aKeyNames[0x62] = "Num 2"
+$aKeyNames[0x63] = "Num 3"
+$aKeyNames[0x64] = "Num 4"
+$aKeyNames[0x65] = "Num 5"
+$aKeyNames[0x66] = "Num 6"
+$aKeyNames[0x67] = "Num 7"
+$aKeyNames[0x68] = "Num 8"
+$aKeyNames[0x69] = "Num 9"
+$aKeyNames[0x6A] = "Num +"
+$aKeyNames[0x6B] = "Num -"
+$aKeyNames[0x6C] = "Num *"
+$aKeyNames[0x6D] = "Num /"
+$aKeyNames[0x6E] = "Num Enter"
+$aKeyNames[0x6F] = "Num ."
+
+
+; 标点符号键名称映射
+$aKeyNames[0xBA] = ";"       ; 分号
+$aKeyNames[0xBB] = "="       ; 等号
+$aKeyNames[0xBC] = ","       ; 逗号
+$aKeyNames[0xBD] = "-"       ; 减号
+$aKeyNames[0xBE] = "."       ; 句号
+$aKeyNames[0xBF] = "/"       ; 斜杠
+$aKeyNames[0xC0] = "`"       ; 反引号
+$aKeyNames[0xDB] = "["       ; 左方括号
+$aKeyNames[0xDC] = "\"       ; 反斜杠
+$aKeyNames[0xDD] = "]"       ; 右方括号
+$aKeyNames[0xDE] = "'"       ; 单引号
+
 For $i = 0x30 To 0x39
         $aKeyNames[$i] = Chr($i)
 Next
@@ -593,6 +648,9 @@ Func UpdateGUILanguage()
     GUICtrlSetData($g_hGroupActions, _T(60))
 
     ; 更新热键说明
+    GUICtrlSetData($g_hLblslider, _T(203))
+
+    ; 更新滑块说明
     GUICtrlSetData($g_hLblHotKeys, _T(71))
 
     ; 更新下拉菜单选项
@@ -694,177 +752,250 @@ Func CreateGUI()
         ; 初始化语言字符串
         InitLanguageStrings()
 
-        $g_hGUI = GUICreate(_T(0), 950, 680)
+        $g_hGUI = GUICreate(_T(0), 950, 700)
         GUISetFont(9, 400, 0, "Microsoft YaHei")
 
+        ; 设置窗口背景色
+        GUISetBkColor(0xF5F5F5)
+
+        ; ========== 顶部标题区域 ==========
+        Local $yTitle = 8
+        GUICtrlCreateLabel("AutoIt 鼠标键盘录制器", 20, $yTitle, 300, 25)
+        GUICtrlSetFont(-1, 12, 700)
+        GUICtrlSetColor(-1, 0x2C3E50)
+
         ; ========== 顶部控制按钮区域 ==========
-        Local $xBtn = 15, $yBtn = 10
+        Local $xBtn = 15, $yBtn = 38
 
-        $g_btnRecord = GUICtrlCreateButton(_T(1), $xBtn, $yBtn, 115, 35)
+        $g_btnRecord = GUICtrlCreateButton(_T(1), $xBtn, $yBtn, 115, 38)
         GUICtrlSetTip(-1, _T(10))
-        GUICtrlSetBkColor(-1, 0x90EE90)
+        GUICtrlSetBkColor(-1, 0x27AE60)
+        GUICtrlSetColor(-1, 0xFFFFFF)
+        GUICtrlSetFont(-1, 9, 700)
 
-        $g_btnStop = GUICtrlCreateButton(_T(2), $xBtn + 120, $yBtn, 115, 35)
+        $g_btnStop = GUICtrlCreateButton(_T(2), $xBtn + 120, $yBtn, 115, 38)
         GUICtrlSetTip(-1, _T(11))
-        GUICtrlSetBkColor(-1, 0xFFB6C1)
+        GUICtrlSetBkColor(-1, 0xE74C3C)
+        GUICtrlSetColor(-1, 0xFFFFFF)
+        GUICtrlSetFont(-1, 9, 700)
         GUICtrlSetState(-1, $GUI_DISABLE)
 
-        $g_btnPlay = GUICtrlCreateButton(_T(3), $xBtn + 240, $yBtn, 115, 35)
+        $g_btnPlay = GUICtrlCreateButton(_T(3), $xBtn + 240, $yBtn, 115, 38)
         GUICtrlSetTip(-1, _T(12))
-        GUICtrlSetBkColor(-1, 0x87CEEB)
+        GUICtrlSetBkColor(-1, 0x3498DB)
+        GUICtrlSetColor(-1, 0xFFFFFF)
+        GUICtrlSetFont(-1, 9, 700)
 
-        $g_btnSave = GUICtrlCreateButton(_T(4), $xBtn + 460, $yBtn, 100, 35)
-        GUICtrlSetBkColor(-1, 0xFFD700)
-        GUICtrlSetFont(-1, 10, 800)
+        ; 分隔符
+;~      GUICtrlCreateLabel("", 379, $yBtn + 5, 2, 28)
+;~         GUICtrlSetBkColor(-1, 0xBDC3C7)
 
-        $g_btnLoad = GUICtrlCreateButton(_T(5), $xBtn + 565, $yBtn, 100, 35)
-        GUICtrlSetBkColor(-1, 0xFFD700)
-        GUICtrlSetFont(-1, 10, 700)
+;~         GUICtrlCreateLabel("", 465, $yBtn + 5, 2, 28)
+;~         GUICtrlSetBkColor(-1, 0xBDC3C7)
 
-        $g_btnClear = GUICtrlCreateButton(_T(6), $xBtn + 670, $yBtn, 100, 35)
-        GUICtrlSetBkColor(-1, 0xFF6347)
-        GUICtrlSetFont(-1, 10, 800)
+        $g_btnSave = GUICtrlCreateButton(_T(4), 475, $yBtn, 95, 38)
+        GUICtrlSetBkColor(-1, 0xF39C12)
+        GUICtrlSetColor(-1, 0xFFFFFF)
+        GUICtrlSetFont(-1, 9, 700)
+
+        $g_btnLoad = GUICtrlCreateButton(_T(5), 575, $yBtn, 95, 38)
+        GUICtrlSetBkColor(-1, 0x9B59B6)
+        GUICtrlSetColor(-1, 0xFFFFFF)
+        GUICtrlSetFont(-1, 9, 700)
+
+        $g_btnClear = GUICtrlCreateButton(_T(6), 675, $yBtn, 95, 38)
+        GUICtrlSetBkColor(-1, 0xE67E22)
+        GUICtrlSetColor(-1, 0xFFFFFF)
+        GUICtrlSetFont(-1, 9, 700)
 
         ; 语言切换按钮
-        $g_btnLang = GUICtrlCreateButton(_T(7), $xBtn + 775, $yBtn, 100, 35)
-        GUICtrlSetBkColor(-1, 0x9370DB)
-        GUICtrlSetFont(-1, 10, 700)
+        $g_btnLang = GUICtrlCreateButton(_T(7), 780, $yBtn, 95, 38)
+        GUICtrlSetBkColor(-1, 0x1ABC9C)
+        GUICtrlSetColor(-1, 0xFFFFFF)
+        GUICtrlSetFont(-1, 9, 700)
+
+        ; 副标题版本信息
+        GUICtrlCreateLabel("v3.7", 880, $yBtn + 12, 40, 16)
+        GUICtrlSetFont(-1, 8, 400)
+        GUICtrlSetColor(-1, 0x7F8C8D)
 
         ; ========== 录制设置分组框 ==========
-        Local $yGroup = 55
-        $g_hGroupRecord = GUICtrlCreateGroup(_T(20), 15, $yGroup, 500, 110)
+        Local $yGroup = 85
+        $g_hGroupRecord = GUICtrlCreateGroup(_T(20), 15, $yGroup, 500, 120)
 
+        ; 第一行设置
         $g_hLblMouseBtn = GUICtrlCreateLabel(_T(21), 30, $yGroup + 25, 75, 20)
-        $g_hCmbMouseButtons = GUICtrlCreateCombo(_T(121), 105, $yGroup + 23, 90, 21)
+        GUICtrlSetColor(-1, 0x2C3E50)
+        $g_hCmbMouseButtons = GUICtrlCreateCombo(_T(121), 105, $yGroup + 23, 90, 22)
         GUICtrlSetData(-1, _T(120), _T(121))
 
         $g_hLblMoveMode = GUICtrlCreateLabel(_T(22), 205, $yGroup + 25, 75, 20)
-        $g_hCmbMoveMode = GUICtrlCreateCombo(_T(123), 280, $yGroup + 23, 85, 21)
+        GUICtrlSetColor(-1, 0x2C3E50)
+        $g_hCmbMoveMode = GUICtrlCreateCombo(_T(123), 280, $yGroup + 23, 85, 22)
         GUICtrlSetData(-1, _T(122), _T(123))
 
         $g_hLblThreshold = GUICtrlCreateLabel(_T(23), 375, $yGroup + 25, 60, 20)
-        $g_hInputThreshold = GUICtrlCreateInput("20", 435, $yGroup + 23, 55, 21)
+        GUICtrlSetColor(-1, 0x2C3E50)
+        $g_hInputThreshold = GUICtrlCreateInput("20", 435, $yGroup + 23, 55, 22)
         $g_hLblThresholdUnit = GUICtrlCreateLabel("px", 495, $yGroup + 25, 20, 20)
+        GUICtrlSetColor(-1, 0x7F8C8D)
 
-        $g_hInputInterval = GUICtrlCreateInput("50", 435, $yGroup + 23, 55, 21)
+        $g_hInputInterval = GUICtrlCreateInput("50", 435, $yGroup + 23, 55, 22)
         GUICtrlSetState(-1, $GUI_HIDE)
         $g_hLblIntervalUnit = GUICtrlCreateLabel("ms", 495, $yGroup + 25, 20, 20)
+        GUICtrlSetColor(-1, 0x7F8C8D)
         GUICtrlSetState(-1, $GUI_HIDE)
 
-        $g_hLblMoveThresh = GUICtrlCreateLabel(_T(24), 30, $yGroup + 55, 75, 20)
-        $g_hChkRecordMouseMove = GUICtrlCreateCheckbox(_T(25), 105, $yGroup + 55, 125, 20)
+        ; 第二行设置
+        $g_hLblMoveThresh = GUICtrlCreateLabel(_T(24), 30, $yGroup + 58, 75, 20)
+        GUICtrlSetColor(-1, 0x2C3E50)
+        $g_hChkRecordMouseMove = GUICtrlCreateCheckbox(_T(25), 105, $yGroup + 56, 125, 22)
         GUICtrlSetState(-1, $GUI_UNCHECKED)
 
-        $g_hChkRecordKeyboard = GUICtrlCreateCheckbox(_T(26), 240, $yGroup + 55, 110, 20)
+        $g_hChkRecordKeyboard = GUICtrlCreateCheckbox(_T(26), 240, $yGroup + 56, 110, 22)
         GUICtrlSetState(-1, $GUI_CHECKED)
 
-        ; 录制设置行4：运行模式
-        $g_hLblRunMode = GUICtrlCreateLabel(_T(27), 30, 143, 75, 22)
-        $g_hCmbRunMode = GUICtrlCreateCombo("", 105, 140, 100, 22)
+        ; 第三行：运行模式
+        $g_hLblRunMode = GUICtrlCreateLabel(_T(27), 30, $yGroup + 90, 75, 22)
+        GUICtrlSetColor(-1, 0x2C3E50)
+        $g_hCmbRunMode = GUICtrlCreateCombo("", 105, $yGroup + 88, 100, 22)
         GUICtrlSetData(-1, _T(125), _T(126))
 
-        ; ========== 回放设置分组框 ==========
-        $g_hGroupPlayback = GUICtrlCreateGroup(_T(30), 520, $yGroup, 415, 110)
+        GUICtrlCreateGroup("", -99, -99, 1, 1) ; 结束分组框
 
+        ; ========== 回放设置分组框 ==========
+        $g_hGroupPlayback = GUICtrlCreateGroup(_T(30), 520, $yGroup, 415, 120)
+
+        ; 第一行设置
         $g_hLblPlayCount = GUICtrlCreateLabel(_T(31), 530, $yGroup + 25, 75, 20)
-        $g_hInputLoopCount = GUICtrlCreateInput("1", 600, $yGroup + 23, 55, 21)
+        GUICtrlSetColor(-1, 0x2C3E50)
+        $g_hInputLoopCount = GUICtrlCreateInput("1", 600, $yGroup + 23, 55, 22)
         GUICtrlSetLimit(-1, 3)
 
-        $g_hCheckLoop = GUICtrlCreateCheckbox(_T(32), 665, $yGroup + 25, 100, 20)
+        $g_hCheckLoop = GUICtrlCreateCheckbox(_T(32), 665, $yGroup + 25, 100, 22)
 
-        $g_hLblSpeedRate = GUICtrlCreateLabel(_T(33), 530, $yGroup + 55, 75, 20)
-        $g_hInputSpeed = GUICtrlCreateInput("1.0", 600, $yGroup + 53, 55, 21)
+        ; 第二行设置
+        $g_hLblSpeedRate = GUICtrlCreateLabel(_T(33), 530, $yGroup + 58, 75, 20)
+        GUICtrlSetColor(-1, 0x2C3E50)
+        $g_hInputSpeed = GUICtrlCreateInput("1.0", 600, $yGroup + 56, 55, 22)
         GUICtrlSetTip(-1, "0.1 ~ 3.0")
 
-        $g_hLblSlow = GUICtrlCreateLabel(_T(34), 665, $yGroup + 55, 35, 20)
-        $g_hSliderSpeed = GUICtrlCreateSlider(695, $yGroup + 53, 110, 21)
+        $g_hLblSlow = GUICtrlCreateLabel(_T(34), 665, $yGroup + 58, 35, 20)
+        GUICtrlSetColor(-1, 0x7F8C8D)
+        $g_hSliderSpeed = GUICtrlCreateSlider(695, $yGroup + 56, 110, 22)
         GUICtrlSetLimit(-1, 100, 0)
         GUICtrlSetData(-1, 50)
-        $g_hLblFast = GUICtrlCreateLabel(_T(35), 808, $yGroup + 55, 35, 20)
+        $g_hLblFast = GUICtrlCreateLabel(_T(35), 808, $yGroup + 58, 35, 20)
+        GUICtrlSetColor(-1, 0x7F8C8D)
+
+        ; 拖动滑块说明
+        $g_hLblslider =GUICtrlCreateLabel(_T(203), 530, $yGroup + 90, 250, 18)
+        GUICtrlSetFont(-1, 8, 400)
+        GUICtrlSetColor(-1, 0x95A5A6)
 
         GUICtrlCreateGroup("", -99, -99, 1, 1) ; 结束分组框
 
         ; ========== 速度预设分组框 ==========
-        Local $ySpeedGroup = 175
-        $g_hGroupSpeed = GUICtrlCreateGroup(_T(40), 15, $ySpeedGroup, 920, 50)
+        Local $ySpeedGroup = 215
+        $g_hGroupSpeed = GUICtrlCreateGroup(_T(40), 15, $ySpeedGroup, 920, 55)
 
-        $g_hCmbSpeedPreset = GUICtrlCreateCombo(_T(41), 30, $ySpeedGroup + 20, 150, 21)
+        $g_hCmbSpeedPreset = GUICtrlCreateCombo(_T(41), 30, $ySpeedGroup + 22, 150, 22)
         GUICtrlSetData(-1, _T(130), _T(131))
 
-        $g_hBtnSpeedSlow = GUICtrlCreateButton("0.5x", 195, $ySpeedGroup + 18, 60, 25)
+        $g_hBtnSpeedSlow = GUICtrlCreateButton("0.5x", 195, $ySpeedGroup + 18, 60, 28)
         GUICtrlSetTip(-1, _T(180))
-        GUICtrlSetBkColor(-1, 0x87CEEB)
-
-        $g_hBtnSpeedNormal = GUICtrlCreateButton("1.0x", 265, $ySpeedGroup + 18, 60, 25)
-        GUICtrlSetTip(-1, _T(181))
-        GUICtrlSetBkColor(-1, 0x90EE90)
-
-        $g_hBtnSpeedFast = GUICtrlCreateButton("1.5x", 335, $ySpeedGroup + 18, 60, 25)
-        GUICtrlSetTip(-1, _T(182))
-        GUICtrlSetBkColor(-1, 0xFFB6C1)
-
-        $g_hBtnSpeedVeryFast = GUICtrlCreateButton("2.0x", 405, $ySpeedGroup + 18, 60, 25)
-        GUICtrlSetTip(-1, _T(183))
-        GUICtrlSetBkColor(-1, 0xFF6347)
-
-        $g_hLabelSpeedPreview = GUICtrlCreateLabel(_T(42), 480, $ySpeedGroup + 20, 400, 21)
-        GUICtrlSetColor(-1, 0x000080)
+        GUICtrlSetBkColor(-1, 0x5DADE2)
+        GUICtrlSetColor(-1, 0xFFFFFF)
         GUICtrlSetFont(-1, 9, 600)
+
+        $g_hBtnSpeedNormal = GUICtrlCreateButton("1.0x", 265, $ySpeedGroup + 18, 60, 28)
+        GUICtrlSetTip(-1, _T(181))
+        GUICtrlSetBkColor(-1, 0x27AE60)
+        GUICtrlSetColor(-1, 0xFFFFFF)
+        GUICtrlSetFont(-1, 9, 600)
+
+        $g_hBtnSpeedFast = GUICtrlCreateButton("1.5x", 335, $ySpeedGroup + 18, 60, 28)
+        GUICtrlSetTip(-1, _T(182))
+        GUICtrlSetBkColor(-1, 0xE67E22)
+        GUICtrlSetColor(-1, 0xFFFFFF)
+        GUICtrlSetFont(-1, 9, 600)
+
+        $g_hBtnSpeedVeryFast = GUICtrlCreateButton("2.0x", 405, $ySpeedGroup + 18, 60, 28)
+        GUICtrlSetTip(-1, _T(183))
+        GUICtrlSetBkColor(-1, 0xE74C3C)
+        GUICtrlSetColor(-1, 0xFFFFFF)
+        GUICtrlSetFont(-1, 9, 600)
+
+        $g_hLabelSpeedPreview = GUICtrlCreateLabel(_T(42), 480, $ySpeedGroup + 22, 420, 22)
+        GUICtrlSetColor(-1, 0x2980B9)
+        GUICtrlSetFont(-1, 10, 600)
 
         GUICtrlCreateGroup("", -99, -99, 1, 1) ; 结束分组框
 
         ; ========== 动作列表分组框 ==========
-        Local $yListGroup = 240
-        $g_hGroupActions = GUICtrlCreateGroup(_T(60), 15, $yListGroup, 730, 380)
+        Local $yListGroup = 280
+        $g_hGroupActions = GUICtrlCreateGroup(_T(60), 15, $yListGroup, 730, 365)
 
-        $g_hListView = GUICtrlCreateListView(_T(61), 30, $yListGroup + 20, 700, 350, BitOR($LVS_REPORT, $LVS_SHOWSELALWAYS))
-        _GUICtrlListView_SetColumnWidth($g_hListView, 0, 40)
-        _GUICtrlListView_SetColumnWidth($g_hListView, 1, 90)
-        _GUICtrlListView_SetColumnWidth($g_hListView, 2, 75)
-        _GUICtrlListView_SetColumnWidth($g_hListView, 3, 75)
-        _GUICtrlListView_SetColumnWidth($g_hListView, 4, 70)
-        _GUICtrlListView_SetColumnWidth($g_hListView, 5, 55)
-        _GUICtrlListView_SetColumnWidth($g_hListView, 6, 80)
+        $g_hListView = GUICtrlCreateListView(_T(61), 30, $yListGroup + 22, 700, 335, BitOR($LVS_REPORT, $LVS_SHOWSELALWAYS))
+        _GUICtrlListView_SetColumnWidth($g_hListView, 0, 45)
+        _GUICtrlListView_SetColumnWidth($g_hListView, 1, 95)
+        _GUICtrlListView_SetColumnWidth($g_hListView, 2, 80)
+        _GUICtrlListView_SetColumnWidth($g_hListView, 3, 80)
+        _GUICtrlListView_SetColumnWidth($g_hListView, 4, 75)
+        _GUICtrlListView_SetColumnWidth($g_hListView, 5, 60)
+        _GUICtrlListView_SetColumnWidth($g_hListView, 6, 85)
         GUICtrlSetBkColor(-1, 0xFFFFFF)
+        GUICtrlSetFont(-1, 9, 400)
 
         GUICtrlCreateGroup("", -99, -99, 1, 1) ; 结束分组框
 
         ; ========== 编辑操作分组框 ==========
-        Local $yEditGroup = 240
-        $g_hGroupEdit = GUICtrlCreateGroup(_T(50), 755, $yEditGroup, 180, 380)
+        Local $yEditGroup = 280
+        $g_hGroupEdit = GUICtrlCreateGroup(_T(50), 755, $yEditGroup, 180, 365)
 
         Local $btnEditY = $yEditGroup + 25
-        $g_btnMoveUp = GUICtrlCreateButton(_T(51), 770, $btnEditY, 150, 35)
+        $g_btnMoveUp = GUICtrlCreateButton(_T(51), 770, $btnEditY, 150, 38)
         GUICtrlSetTip(-1, _T(170))
-        GUICtrlSetBkColor(-1, 0xADD8E6)
+        GUICtrlSetBkColor(-1, 0x3498DB)
+        GUICtrlSetColor(-1, 0xFFFFFF)
+        GUICtrlSetFont(-1, 9, 600)
 
-        $g_btnMoveDown = GUICtrlCreateButton(_T(52), 770, $btnEditY + 45, 150, 35)
+        $g_btnMoveDown = GUICtrlCreateButton(_T(52), 770, $btnEditY + 48, 150, 38)
         GUICtrlSetTip(-1, _T(171))
-        GUICtrlSetBkColor(-1, 0xADD8E6)
+        GUICtrlSetBkColor(-1, 0x3498DB)
+        GUICtrlSetColor(-1, 0xFFFFFF)
+        GUICtrlSetFont(-1, 9, 600)
 
-        $g_btnEditDelay = GUICtrlCreateButton(_T(53), 770, $btnEditY + 90, 150, 35)
+        $g_btnEditDelay = GUICtrlCreateButton(_T(53), 770, $btnEditY + 96, 150, 38)
         GUICtrlSetTip(-1, _T(172))
-        GUICtrlSetBkColor(-1, 0xFFD700)
+        GUICtrlSetBkColor(-1, 0xF39C12)
+        GUICtrlSetColor(-1, 0xFFFFFF)
+        GUICtrlSetFont(-1, 9, 600)
 
-        $g_btnInsertDelay = GUICtrlCreateButton(_T(54), 770, $btnEditY + 135, 150, 35)
+        $g_btnInsertDelay = GUICtrlCreateButton(_T(54), 770, $btnEditY + 144, 150, 38)
         GUICtrlSetTip(-1, _T(173))
-        GUICtrlSetBkColor(-1, 0x90EE90)
+        GUICtrlSetBkColor(-1, 0x27AE60)
+        GUICtrlSetColor(-1, 0xFFFFFF)
+        GUICtrlSetFont(-1, 9, 600)
 
-        $g_btnDelete = GUICtrlCreateButton(_T(55), 770, $btnEditY + 180, 150, 35)
+        $g_btnDelete = GUICtrlCreateButton(_T(55), 770, $btnEditY + 192, 150, 38)
         GUICtrlSetTip(-1, _T(174))
-        GUICtrlSetBkColor(-1, 0xFFB6C1)
+        GUICtrlSetBkColor(-1, 0xE74C3C)
+        GUICtrlSetColor(-1, 0xFFFFFF)
+        GUICtrlSetFont(-1, 9, 600)
 
         GUICtrlCreateGroup("", -99, -99, 1, 1) ; 结束分组框
 
         ; ========== 状态栏 ==========
-        $g_hLabelStatus = GUICtrlCreateLabel(_T(70), 15, 625, 920, 25)
+        $g_hLabelStatus = GUICtrlCreateLabel(_T(70), 15, 650, 920, 25)
         GUICtrlSetFont(-1, 9, 400)
-        GUICtrlSetColor(-1, 0x000080)
+        GUICtrlSetColor(-1, 0x2C3E50)
+        GUICtrlSetBkColor(-1, 0xECF0F1)
 
         ; ========== 热键说明 ==========
-        $g_hLblHotKeys = GUICtrlCreateLabel(_T(71), 15, 645, 920, 20)
-        GUICtrlSetFont(-1, 10, 400, 2)
-        GUICtrlSetColor(-1, 0x808080)
+        $g_hLblHotKeys = GUICtrlCreateLabel(_T(71), 15, 670, 920, 20)
+        GUICtrlSetFont(-1, 9, 400)
+        GUICtrlSetColor(-1, 0x7F8C8D)
 
         ; 注册热键
         HotKeySet("{F2}", "StartRecording")
@@ -1084,6 +1215,10 @@ EndFunc   ;==>_AddAction
 ; 播放动作
 Func PlayActions()
         If $g_bIsRecording Or $g_bIsPlaying Then Return
+
+        ; 重置手动停止标志
+        $g_bWasStoppedManually = False
+
         Local $nCount = UBound($g_aActions)
         If $nCount = 0 Then
                 MsgBox(48, _T(80), _T(81))
@@ -1181,7 +1316,18 @@ Func PlayActions()
 
         $g_bIsPlaying = False
         UpdateStatus(_T(85), False)
-        MsgBox(0, _T(85), _T(86))
+
+        ; 根据是否被手动停止来显示不同的消息
+        Local $bWasManualStop = $g_bWasStoppedManually
+        $g_bWasStoppedManually = False ; 重置标志
+
+        If $bWasManualStop Then
+                ; 手动停止的情况
+                MsgBox(64, _T(85), _T(87))
+        Else
+                ; 正常完成的情况
+                MsgBox(64, _T(85), _T(86))
+        EndIf
 EndFunc   ;==>PlayActions
 
 ; 模拟按键按下（使用WinAPI）
@@ -1197,11 +1343,13 @@ EndFunc   ;==>_KeyUp
 Func StopPlayback()
         If $g_bIsPlaying Then
                 $g_bIsPlaying = False
+                $g_bWasStoppedManually = True ; 标记为手动停止
                 ; 手动停止时立即恢复界面
                 GUISetState(@SW_SHOW, $g_hGUI)
                 _RestoreKeyboardLayout($g_hOriginalHKL_Play)
                 $g_hOriginalHKL_Play = 0
                 UpdateStatus(_T(87), False)
+                ; 不再显示消息框，让PlayActions函数处理完成提示
         EndIf
 EndFunc   ;==>StopPlayback
 
@@ -1223,13 +1371,32 @@ Func SaveActions()
         EndIf
 
         FileWriteLine($hFile, "# AutoIt 鼠标键盘录制器 v3.7 - 动作记录文件")
-        FileWriteLine($hFile, "# 格式: 类型|参数1|参数2|按键码|按键状态|延迟(ms)")
+        FileWriteLine($hFile, "# 格式: 类型|参数1|参数2|按键名称|按键状态|延迟(ms)")
         FileWriteLine($hFile, "# 创建时间: " & @YEAR & "-" & @MON & "-" & @MDAY & " " & @HOUR & ":" & @MIN & ":" & @SEC)
         FileWriteLine($hFile, "# 屏幕分辨率: " & @DesktopWidth & "x" & @DesktopHeight)
         FileWriteLine($hFile, "")
 
+        ; 使用FileWrite确保每行都有换行符，包括最后一行
         For $i = 0 To $nCount - 1
-                FileWriteLine($hFile, $g_aActions[$i][0] & "|" & $g_aActions[$i][1] & "|" & $g_aActions[$i][2] & "|" & $g_aActions[$i][3] & "|" & $g_aActions[$i][4] & "|" & $g_aActions[$i][5])
+                Local $sType = $g_aActions[$i][0]
+                Local $nKeyCode = $g_aActions[$i][3]
+
+                ; 将虚拟键码转换为可读的按键名称
+                Local $sKeyName = ""
+                If $sType = "键盘按键" Or $sType = "Key Press" Or $sType = _T(152) Then
+                        If $nKeyCode > 0 Then
+                                $sKeyName = $aKeyNames[$nKeyCode]
+                                If $sKeyName = "" Then $sKeyName = "0x" & Hex($nKeyCode, 2)
+                        EndIf
+                EndIf
+
+                Local $sLine = $sType & "|" & $g_aActions[$i][1] & "|" & $g_aActions[$i][2] & "|" & $sKeyName & "|" & $g_aActions[$i][4] & "|" & $g_aActions[$i][5]
+                If $i = $nCount - 1 Then
+                        ; 最后一行确保写入并添加换行符
+                        FileWrite($hFile, $sLine & @CRLF)
+                Else
+                        FileWriteLine($hFile, $sLine)
+                EndIf
         Next
 
         FileClose($hFile)
@@ -1259,14 +1426,29 @@ Func LoadActions()
                 ; 跳过注释和空行
                 If StringLeft($sLine, 1) = "#" Or StringStripWS($sLine, 8) = "" Then ContinueLoop
 
-                ; 解析动作（兼容旧版本）
+                ; 解析动作（兼容旧版本和新版本）
                 Local $aParts = StringSplit($sLine, "|")
                 If $aParts[0] >= 6 Then
                         ReDim $g_aActions[$nCount + 1][6]
                         $g_aActions[$nCount][0] = $aParts[1]
                         $g_aActions[$nCount][1] = Number($aParts[2])
                         $g_aActions[$nCount][2] = Number($aParts[3])
-                        $g_aActions[$nCount][3] = Number($aParts[4])
+
+                        ; 处理按键码/按键名称转换
+                        Local $sKeyPart = $aParts[4]
+                        Local $nKeyCode = 0
+
+                        ; 检查是否为十六进制格式 (0x54) 或十进制格式 (84) - 旧版本
+                        If StringLeft($sKeyPart, 2) = "0x" Then
+                                $nKeyCode = Number($sKeyPart)
+                        ElseIf StringIsDigit($sKeyPart) Then
+                                $nKeyCode = Number($sKeyPart)
+                        Else
+                                ; 新版本：按键名称转换为虚拟键码
+                                $nKeyCode = _GetKeyCodeFromName($sKeyPart)
+                        EndIf
+
+                        $g_aActions[$nCount][3] = $nKeyCode
                         $g_aActions[$nCount][4] = $aParts[5]
                         $g_aActions[$nCount][5] = Number($aParts[6])
                         $nCount += 1
@@ -1279,6 +1461,110 @@ Func LoadActions()
         UpdateStatus(_T(93), False)
         MsgBox(64, _T(90), _T(94) & " " & $nCount & " " & _T(95))
 EndFunc   ;==>LoadActions
+
+; 根据按键名称获取虚拟键码
+Func _GetKeyCodeFromName($sKeyName)
+        If $sKeyName = "" Or $sKeyName = "0" Then Return 0
+
+        ; 首先尝试从aKeyNames数组反向查找
+        For $i = 0 To 255
+                If $aKeyNames[$i] = $sKeyName Then
+                        Return $i
+                EndIf
+        Next
+
+        ; 处理功能键 F1-F12
+        If StringLeft($sKeyName, 1) = "F" And StringIsDigit(StringMid($sKeyName, 2)) Then
+                Local $nFNum = Number(StringMid($sKeyName, 2))
+                If $nFNum >= 1 And $nFNum <= 12 Then
+                        Return 0x70 + $nFNum - 1
+                EndIf
+        EndIf
+
+        ; 处理单个字符（A-Z, a-z, 0-9）
+        If StringLen($sKeyName) = 1 Then
+                Local $c = StringLeft($sKeyName, 1)
+                ; 数字 0-9
+                If $c >= "0" And $c <= "9" Then
+                        Return Asc($c)
+                EndIf
+                ; 大写字母 A-Z
+                If $c >= "A" And $c <= "Z" Then
+                        Return Asc($c)
+                EndIf
+                ; 小写字母 a-z
+                If $c >= "a" And $c <= "z" Then
+                        Return Asc(StringUpper($c))
+                EndIf
+        EndIf
+
+        ; 特殊按键名称映射
+        Switch $sKeyName
+                Case "Space"
+                        Return 0x20
+                Case "Enter"
+                        Return 0x0D
+                Case "Tab"
+                        Return 0x09
+                Case "Esc", "Escape"
+                        Return 0x1B
+                Case "Backspace"
+                        Return 0x08
+                Case "Delete"
+                        Return 0x2E
+                Case "Insert"
+                        Return 0x2D
+                Case "Left"
+                        Return 0x25
+                Case "Up"
+                        Return 0x26
+                Case "Right"
+                        Return 0x27
+                Case "Down"
+                        Return 0x28
+                Case "Home"
+                        Return 0x24
+                Case "End"
+                        Return 0x23
+                Case "PageUp"
+                        Return 0x21
+                Case "PageDown"
+                        Return 0x22
+                Case "Shift"
+                        Return 0x10
+                Case "Ctrl"
+                        Return 0x11
+                Case "Alt"
+                        Return 0x12
+                Case "CapsLock"
+                        Return 0x14
+                Case "NumLock"
+                        Return 0x90
+                Case "ScrollLock"
+                        Return 0x91
+                Case "LShift"
+                        Return 0xA0
+                Case "RShift"
+                        Return 0xA1
+                Case "LCtrl"
+                        Return 0xA2
+                Case "RCtrl"
+                        Return 0xA3
+                Case "LAlt"
+                        Return 0xA4
+                Case "RAlt"
+                        Return 0xA5
+                Case "LWin"
+                        Return 0x5B
+                Case "RWin"
+                        Return 0x5C
+                Case "Apps"
+                        Return 0x5D
+        EndSwitch
+
+        ; 如果找不到，返回0
+        Return 0
+EndFunc   ;==>_GetKeyCodeFromName
 
 ; 清空列表
 Func ClearActions()
@@ -1298,10 +1584,29 @@ Func MoveActionUp()
         Local $nIndex = Number($nSelectedIndex)
         Local $nCount = UBound($g_aActions)
 
-        ; 交换数组元素
-        Local $aTemp = $g_aActions[$nIndex]
-        $g_aActions[$nIndex] = $g_aActions[$nIndex - 1]
-        $g_aActions[$nIndex - 1] = $aTemp
+        If $nCount = 0 Or $nIndex = 0 Then Return
+
+        ; 交换数组元素（逐个元素复制）
+        Local $sTempType = $g_aActions[$nIndex][0]
+        Local $nTempParam1 = $g_aActions[$nIndex][1]
+        Local $nTempParam2 = $g_aActions[$nIndex][2]
+        Local $nTempKeyCode = $g_aActions[$nIndex][3]
+        Local $sTempState = $g_aActions[$nIndex][4]
+        Local $nTempDelay = $g_aActions[$nIndex][5]
+
+        $g_aActions[$nIndex][0] = $g_aActions[$nIndex - 1][0]
+        $g_aActions[$nIndex][1] = $g_aActions[$nIndex - 1][1]
+        $g_aActions[$nIndex][2] = $g_aActions[$nIndex - 1][2]
+        $g_aActions[$nIndex][3] = $g_aActions[$nIndex - 1][3]
+        $g_aActions[$nIndex][4] = $g_aActions[$nIndex - 1][4]
+        $g_aActions[$nIndex][5] = $g_aActions[$nIndex - 1][5]
+
+        $g_aActions[$nIndex - 1][0] = $sTempType
+        $g_aActions[$nIndex - 1][1] = $nTempParam1
+        $g_aActions[$nIndex - 1][2] = $nTempParam2
+        $g_aActions[$nIndex - 1][3] = $nTempKeyCode
+        $g_aActions[$nIndex - 1][4] = $sTempState
+        $g_aActions[$nIndex - 1][5] = $nTempDelay
 
         RefreshListView()
         _GUICtrlListView_SetItemSelected($g_hListView, $nIndex - 1) ; 选中移动后的项
@@ -1315,12 +1620,29 @@ Func MoveActionDown()
         Local $nIndex = Number($nSelectedIndex)
         Local $nCount = UBound($g_aActions)
 
-        If $nIndex >= $nCount - 1 Then Return
+        If $nCount = 0 Or $nIndex >= $nCount - 1 Then Return
 
-        ; 交换数组元素
-        Local $aTemp = $g_aActions[$nIndex]
-        $g_aActions[$nIndex] = $g_aActions[$nIndex + 1]
-        $g_aActions[$nIndex + 1] = $aTemp
+        ; 交换数组元素（逐个元素复制）
+        Local $sTempType = $g_aActions[$nIndex][0]
+        Local $nTempParam1 = $g_aActions[$nIndex][1]
+        Local $nTempParam2 = $g_aActions[$nIndex][2]
+        Local $nTempKeyCode = $g_aActions[$nIndex][3]
+        Local $sTempState = $g_aActions[$nIndex][4]
+        Local $nTempDelay = $g_aActions[$nIndex][5]
+
+        $g_aActions[$nIndex][0] = $g_aActions[$nIndex + 1][0]
+        $g_aActions[$nIndex][1] = $g_aActions[$nIndex + 1][1]
+        $g_aActions[$nIndex][2] = $g_aActions[$nIndex + 1][2]
+        $g_aActions[$nIndex][3] = $g_aActions[$nIndex + 1][3]
+        $g_aActions[$nIndex][4] = $g_aActions[$nIndex + 1][4]
+        $g_aActions[$nIndex][5] = $g_aActions[$nIndex + 1][5]
+
+        $g_aActions[$nIndex + 1][0] = $sTempType
+        $g_aActions[$nIndex + 1][1] = $nTempParam1
+        $g_aActions[$nIndex + 1][2] = $nTempParam2
+        $g_aActions[$nIndex + 1][3] = $nTempKeyCode
+        $g_aActions[$nIndex + 1][4] = $sTempState
+        $g_aActions[$nIndex + 1][5] = $nTempDelay
 
         RefreshListView()
         _GUICtrlListView_SetItemSelected($g_hListView, $nIndex + 1)
