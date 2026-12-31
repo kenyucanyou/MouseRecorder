@@ -67,8 +67,10 @@ Supports recording common keyboard input:
 ### 精确时间回放
 
 Each action records the **exact execution time**, allowing playback to reproduce the original user behavior.
+During playback, pressing the **ESC** key can forcibly interrupt or stop playback.
 
 每个操作都会记录 **精确时间间隔**，回放时可以真实还原用户操作节奏。
+在回放运行过程中，按下 **ESC** 键，能够强制中断、停止回放。
 
 ---
 
